@@ -238,6 +238,8 @@ static void Sys_ShutdownNetworking( void ) { }
 static void Sys_DumpRetroLogs( const char *fileName ) { }
 static int		bootLogCloses;
 static void Sys_BootLogClose( void ) { bootLogCloses++; }
+static int	crashHandlerRemovals;
+static void Sys_RemoveCrashHandler( void ) { crashHandlerRemovals++; }
 static void FakeExit( int status ) __attribute__(( noreturn ));
 static void FakeExit( int status ) {
 	exitStatus = status;
@@ -256,6 +258,7 @@ static void Quit( void ) {
 	}
 	Check( exitStatus == 0, "Sys_Quit exits with 0" );
 	Check( bootLogCloses > 0, "Sys_Quit closes the boot log" );
+	Check( crashHandlerRemovals > 0, "Sys_Quit removes the crash handler" );
 }
 
 /* ---- #264: the playback rate ---- */

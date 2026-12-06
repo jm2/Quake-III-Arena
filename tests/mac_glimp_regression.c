@@ -140,6 +140,9 @@ void QDECL Com_FlightRecord( const char *fmt, ... ) {
 void Debug_Breadcrumb( int color ) {
 }
 
+void Sys_ComeToFront( void ) {	/* mac_event_queue_regression.c covers it */
+}
+
 void Sys_SendKeyEvents( void ) {
 }
 
