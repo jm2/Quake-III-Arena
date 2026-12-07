@@ -405,7 +405,6 @@ crash.
 ## Current validation level
 
 Cross-compilation, structural PEF validation, and the container checks above
-pass for both products. Sound defaults off,
-Team Arena runtime menus are incomplete, and renderer/input/network failure
-paths remain open. See [review-findings.md](review-findings.md) and
-[task.md](task.md) before debugging or releasing.
+pass for both products, and both have run on a G4. Sound defaults off, and the
+G4 can freeze at launch for an unknown reason. See [task.md](task.md) before
+debugging or releasing.

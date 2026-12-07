@@ -57,16 +57,15 @@ and its evidence links, is archived unchanged in
   the top of `main`, so the next freeze should show
   [how far it got](target-run.md#a-freeze-at-launch).
 - Under ClassicMac (Mac OS 9.2.2, retail data), every stage of
-  [target-run.md](target-run.md) passed on 2026-11-06. On 2026-12-06, #580's build
-  launched twice in a row and #581's played two short bot matches. ClassicMac can't
-  show a real card's quirks, Rage Pro paths, real speed, or whether the boot log
-  survives a power cut.
+  [target-run.md](target-run.md) passed on 2026-11-06. On 2026-12-06,
+  `bdcae420` (with #580) launched twice in a row, and #581's build played two short
+  bot matches. ClassicMac can't show a real card's quirks, Rage Pro paths, real
+  speed, or whether the boot log survives a power cut.
 - `master` at `880fb833` cross-builds with Retro68 (GCC 12.2.0, Retro68
   `83b9c8d2c5`): `Quake3.pef` 3,150,199 bytes and `Quake3_TeamArena.pef` 3,383,881
   bytes. There are two compiler warnings, `-Wstringop-overflow` in `R_LerpTag`.
 - All CI checks pass at `880fb833`. They run the 265 host regression runners with
-  GCC and Clang, and on 32-bit big-endian PowerPC Linux apart from those listed in
-  `tests/be32_skip.txt`.
+  GCC and Clang, and on 32-bit big-endian PowerPC Linux.
 
 ## B0 — Process and CI unblock
 
@@ -93,7 +92,7 @@ Each original entry blocked or corrupted a normal base-game session. Their fixes
 - [x] [#256 — Modifier keys only register when another OS event arrives (Ctrl-fire/Shift-run latch)](https://github.com/jm2/Quake-III-Arena/issues/256) — **high**; Ctrl/Shift/Alt only noticed on unrelated events; PR #281 merged.
 - [x] [#240 — Info_SetValueForKey_Big rejects values of 1024+ chars, dropping pure pak lists from systeminfo](https://github.com/jm2/Quake-III-Arena/issues/240) — **medium**; pure pak lists of 1024+ chars dropped from systeminfo; PR #289 merged.
 - [ ] [#236 — glconfig_t layout change breaks retail 1.32c cgame/UI QVMs](https://github.com/jm2/Quake-III-Arena/issues/236) — **high**; glconfig_t layout break for retail cgame/UI QVMs; PR #295 merged; needs target test: a retail cgame QVM's HUD.
-- [ ] [#248 — Interpreter traps on shifts >= 32 break retail cgame QVM scoreboards with clients >= 32](https://github.com/jm2/Quake-III-Arena/issues/248) — **medium**; interpreter traps on shifts that retail QVMs rely on; PRs #293 and #349 merged; needs target test: a retail cgame QVM's scoreboard with client 32 or above.
+- [ ] [#248 — Interpreter traps on shifts >= 32 break retail cgame QVM scoreboards with clients >= 32](https://github.com/jm2/Quake-III-Arena/issues/248) — **medium**; interpreter traps on shifts that retail QVMs rely on; PR #293 merged; needs target test: a retail cgame QVM's scoreboard with client 32 or above.
 - [x] [#247 — RoQ codebook rule truncates retail idlogo.RoQ, and VQ decode is ~5x slower](https://github.com/jm2/Quake-III-Arena/issues/247) — **medium**; retail idlogo.RoQ truncated (latent behind #14); decode ~5x slower; PR #304 merged.
 - [x] [#252 — Botlib disables bots on level-item pool exhaustion and drops zero-cost goal routes](https://github.com/jm2/Quake-III-Arena/issues/252) — **low**; botlib fails closed on pool exhaustion and zero-cost routes; PR #305 merged.
 - [x] [#242 — trap_BotMutateGoalFuzzyLogic passes a float without PASSFLOAT](https://github.com/jm2/Quake-III-Arena/issues/242) — **low**; missing PASSFLOAT on one botlib trap; PR #288 merged.
@@ -221,8 +220,8 @@ Most items need a Mac OS 9 run, on hardware or under ClassicMac ([target-run.md]
 - [ ] [#261 — Classic Mac build has no startup parameters: +set, safe and fs_game are unreachable](https://github.com/jm2/Quake-III-Arena/issues/261) — **medium**; no startup parameters on Classic Mac OS; PR #486 merged, and they work under ClassicMac; needs target test: a harmless parameters file on real hardware.
 - [x] [#13 — Static built-in modules override QVM-only mods](https://github.com/jm2/Quake-III-Arena/issues/13) — **high**; static modules override QVM-only mods.
 - [x] [#14 — Intro and idlogo cinematics are unconditionally bypassed](https://github.com/jm2/Quake-III-Arena/issues/14) — **high**; intro/idlogo bypass; PR #495 merged.
-- [x] [#18 — Classic Mac event queue overflow leaks payloads and can latch input](https://github.com/jm2/Quake-III-Arena/issues/18) — **high**; event queue ownership; needs stress tests.
-- [x] [#24 — Classic Mac startup command-line assembly can overflow](https://github.com/jm2/Quake-III-Arena/issues/24) — **high**; bounded command line; input path is dead until #261.
+- [x] [#18 — Classic Mac event queue overflow leaks payloads and can latch input](https://github.com/jm2/Quake-III-Arena/issues/18) — **high**; event queue ownership.
+- [x] [#24 — Classic Mac startup command-line assembly can overflow](https://github.com/jm2/Quake-III-Arena/issues/24) — **high**; bounded command line.
 - [x] [#4 — Classic Mac Sys_ListFiles hardcodes filenames and disables mods/custom content](https://github.com/jm2/Quake-III-Arena/issues/4) — **high**; Catalog Manager enumeration; PR #508 merged.
 - [x] [#3 — Mac GL extension detection dereferences an unregistered anisotropic-filter cvar](https://github.com/jm2/Quake-III-Arena/issues/3) — **high**; anisotropic cvar registered.
 - [x] [#6 — Mac renderer overrides r_fullscreen and cannot honor fullscreen configuration](https://github.com/jm2/Quake-III-Arena/issues/6) — **medium**; r_fullscreen override removed; PRs #517 and #519 merged.
@@ -253,7 +252,7 @@ The paused September queue. Resume only after B1–B4, and fix false positives a
 - [ ] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP host criteria verified, and retail maps load on a G4; needs target test: a map too big for a small `com_hunkMegs`; undecided: a renderer memory preflight.
 - [x] [#46 — Enforce fixed limits and ownership in shader, skin, and font parsers](https://github.com/jm2/Quake-III-Arena/issues/46) — **high**; shader/skin/font: derived rendering conversions.
 - [x] [#47 — Validate AAS lumps and graph indexes before enabling bot world](https://github.com/jm2/Quake-III-Arena/issues/47) — **high**; AAS: validate the whole file before loaded.
-- [x] [#48 — Bound bot preprocessor, token, and path operations](https://github.com/jm2/Quake-III-Arena/issues/48) — **high**; bot parser: work and recursion limits (open PRs #214–#217).
+- [x] [#48 — Bound bot preprocessor, token, and path operations](https://github.com/jm2/Quake-III-Arena/issues/48) — **high**; bot parser: work and recursion limits.
 - [x] [#290 — BotExpandChatMessage accepts match variable index 8 and overflowing digit strings](https://github.com/jm2/Quake-III-Arena/issues/290) — **medium**; out-of-bounds match variable read and stack copy from chat templates; PR #298 merged.
 - [x] [#300 — BotLoadChatMessage reserves 7 bytes for escape sequences of unbounded length](https://github.com/jm2/Quake-III-Arena/issues/300) — **medium**; BotLoadChatMessage reserves 7 bytes for escapes of unbounded length; PR #422 merged.
 - [x] [#307 — Route-cache reader lets zero-time portal entries carry out-of-range reachability numbers](https://github.com/jm2/Quake-III-Arena/issues/307) — **low**; route-cache reader lets zero-time portal entries carry out-of-range reachability numbers; PR #424 merged.
@@ -305,7 +304,7 @@ Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). The open ent
 
 - [x] [#31 — Generated icl8/ics8 icons use adaptive indexes without a matching CLUT](https://github.com/jm2/Quake-III-Arena/issues/31) — **low**; icon CLUT; PR #516 merged.
 - [x] [#32 — MacBinary encoder writes invalid zero creation and modification dates](https://github.com/jm2/Quake-III-Arena/issues/32) — **low**; MacBinary dates; PR #516 merged.
-- [x] [#52 — MacBinary filename length counts Unicode characters instead of encoded bytes](https://github.com/jm2/Quake-III-Arena/issues/52) — **low**; MacBinary name bytes; host tests pass, independent reader remains.
+- [x] [#52 — MacBinary filename length counts Unicode characters instead of encoded bytes](https://github.com/jm2/Quake-III-Arena/issues/52) — **low**; MacBinary name bytes; PR #516 merged.
 
 ## Next steps
 

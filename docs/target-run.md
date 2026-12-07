@@ -286,7 +286,7 @@ wrapper. An HFS volume can be filled, and its logs read back, with `hfsutils`.
 
 | Seen there | What it means |
 | --- | --- |
-| Green cinematics, or everything green with `r_texturebits 32` | [ClassicMac #40](https://github.com/amcchord/ClassicMac/issues/40), fixed in its 5.3.0, which has not been tried with the port. The retail demo does the same |
+| Green cinematics, or everything green with `r_texturebits 32` | [ClassicMac #40](https://github.com/amcchord/ClassicMac/issues/40), fixed in ClassicMac 4.9.0. The retail demo does the same |
 | `r_fullscreen 0` starts fullscreen | The first accelerated `aglChoosePixelFormat` of a launch fails, and the fallback sets `r_fullscreen 1` and 16 bits, which reach `q3config.cfg`. Set `r_fullscreen 0` and `vid_restart` for a window. Not known whether a real card does this |
 | `r_colorbits 32` ends up 16-bit | The same failure and fallback |
 

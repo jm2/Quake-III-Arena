@@ -147,19 +147,16 @@ The Huffman row's id was also cited for `Info_ValidateKeyValue` and for
 "cl_guid truncation". It is the `MSG_ReadBits` overflow, and only that row
 names it now.
 
-## Confirmed unresolved security families
+## Security families still open
 
 - [#35](https://github.com/jm2/Quake-III-Arena/issues/35):
-  interpreted QVM validation and sandbox bounds. The Mac port forces bytecode
-  interpretation, while the old interpreter lacks the later branch, stack,
-  program-counter, syscall pointer, and block-copy checks from
-  [`469c9866`](https://github.com/ioquake/ioq3/commit/469c986640a8f237e4b1776c4e7cb1aa99d7f7f8)
-  and
-  [`83522282`](https://github.com/ioquake/ioq3/commit/83522282f1cc4919e2866104030364839fd482de).
+  interpreted QVM validation and sandbox bounds. The loader, bytecode, runtime
+  and syscall checks are merged and wait on a retail QVM run on Mac OS 9.
 - [#36](https://github.com/jm2/Quake-III-Arena/issues/36): the PK3 entry
   checks pass their host fixtures and wait on a Mac OS 9 run.
-- [#45](https://github.com/jm2/Quake-III-Arena/issues/45): BSP lumps and
-  cross-references are not yet validated as one transaction.
+- [#45](https://github.com/jm2/Quake-III-Arena/issues/45): the BSP checks
+  pass their host tests and wait on a Mac OS 9 run. Whether the renderer should
+  also check beforehand that a map fits in memory is undecided.
 - [#37](https://github.com/jm2/Quake-III-Arena/issues/37) (closed) leaves a
   known limit: protocol 68 connections, which retail 1.32c peers need, cannot
   be bound to the challenge, and a Quake3e server's bare answer to a spoofed

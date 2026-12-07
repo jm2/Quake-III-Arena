@@ -4,9 +4,9 @@ Quake III Arena GPL source release
 MAC OS 9 RETRO68 PORT
 =====================
 
-This fork contains an in-progress PowerPC Mac OS 9 re-port. It cross-builds,
-but it is not yet validated as playable or release-ready. Current build
-instructions, confirmed defects, and the durable review handoff are in:
+This fork contains an in-progress PowerPC Mac OS 9 re-port. It runs on a real
+G4, but it is not release-ready: sound is off by default, and a launch can
+freeze. Build instructions, status and known defects are in:
 
   docs/building-mac-os9.md
   docs/target-run.md
