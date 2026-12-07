@@ -37,6 +37,13 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=gnu99 -fgnu89-inline -O2 -g -fno-strict
 #   -ffp-contract=off: no fused multiply-add. fmadds rounds once, so Pmove
 #       and friends would not match the x86 peers of a network game.
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fwrapv -fno-delete-null-pointer-checks -ffp-contract=off")
+# -fno-aggressive-loop-optimizations: a loop's own bound stays. GCC otherwise
+# assumes no iteration indexes past an array, and drops the second test of
+# `for ( j = 0; a[j] && j < MAX; j++ )`. That crashed the ET port. Clang, which
+# run_duplicate_global_tests.sh can use, rejects the flag.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  string(APPEND CMAKE_C_FLAGS " -fno-aggressive-loop-optimizations")
+endif()
 option(Q3_BRINGUP "Build at -O0 for hardware bring-up instead of the optimized build" OFF)
 if(Q3_BRINGUP)
   string(REPLACE " -O2 " " -O0 " CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
