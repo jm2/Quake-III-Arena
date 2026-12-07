@@ -34,12 +34,16 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=gnu99 -fgnu89-inline -O2 -g -fno-strict
 #       at -O2 without it (PR #430), and id's code assumes it elsewhere.
 #   -fno-delete-null-pointer-checks: low memory is mapped on Mac OS 9, so a
 #       NULL dereference carries on and a later NULL check still has to run.
-#   -fno-aggressive-loop-optimizations: a loop's own bound stays. GCC otherwise
-#       assumes no iteration indexes past an array, and drops the second test
-#       of `for ( j = 0; a[j] && j < MAX; j++ )`. That crashed the ET port.
 #   -ffp-contract=off: no fused multiply-add. fmadds rounds once, so Pmove
 #       and friends would not match the x86 peers of a network game.
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fwrapv -fno-aggressive-loop-optimizations -fno-delete-null-pointer-checks -ffp-contract=off")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fwrapv -fno-delete-null-pointer-checks -ffp-contract=off")
+# -fno-aggressive-loop-optimizations: a loop's own bound stays. GCC otherwise
+# assumes no iteration indexes past an array, and drops the second test of
+# `for ( j = 0; a[j] && j < MAX; j++ )`. That crashed the ET port. Clang, which
+# run_duplicate_global_tests.sh can use, rejects the flag.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  string(APPEND CMAKE_C_FLAGS " -fno-aggressive-loop-optimizations")
+endif()
 option(Q3_BRINGUP "Build at -O0 for hardware bring-up instead of the optimized build" OFF)
 if(Q3_BRINGUP)
   string(REPLACE " -O2 " " -O0 " CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
