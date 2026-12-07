@@ -26,12 +26,13 @@ awk '/^#define[[:space:]]+MAC_(PARMS_FILE|COMMAND_LINE_SIZE)[[:space:]]/' "$Q3_T
     > "$Q3_TEST_DIR/mac_main_extracted.c"
 [ "$(wc -l < "$Q3_TEST_DIR/mac_main_extracted.c")" -eq 2 ] ||
     { echo "run_mac_toolbox_init_tests: no MAC_PARMS_FILE/MAC_COMMAND_LINE_SIZE in $Q3_TEST_MAIN" >&2; exit 1; }
-Q3_TEST_EXTRACT '^static void[[:space:]]+Sys_InitToolbox[[:space:]]*[(]' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
+Q3_TEST_EXTRACT '^static void[[:space:]]+Sys_InitToolbox[[:space:]]*[(][^;]*$' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
 Q3_TEST_EXTRACT '^void[[:space:]]+Sys_LogPrintf[[:space:]]*[(]' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
 Q3_TEST_EXTRACT '^static int[[:space:]]+Sys_AppendStartupText[[:space:]]*[(]' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
 Q3_TEST_EXTRACT '^static int[[:space:]]+Sys_ReadStartupFile[[:space:]]*[(]' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
 Q3_TEST_EXTRACT '^static int[[:space:]]+Sys_StartupError[[:space:]]*[(]' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
 Q3_TEST_EXTRACT '^static void[[:space:]]+Sys_JoinHFSPath[[:space:]]*[(]' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
+Q3_TEST_EXTRACT '^static void[[:space:]]+Sys_MaskStartupSecrets[[:space:]]*[(]' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
 Q3_TEST_EXTRACT '^int[[:space:]]+main[[:space:]]*[(]' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
 Q3_TEST_EXTRACT '^void[[:space:]]+Sys_Error[[:space:]]*[(]' "$Q3_TEST_MAIN" "$Q3_TEST_DIR/mac_main_extracted.c"
 Q3_TEST_EXTRACT '^int[[:space:]]+Sys_ConsoleWanted[[:space:]]*[(]' "$Q3_TEST_CONSOLE" "$Q3_TEST_DIR/mac_console_extracted.c"

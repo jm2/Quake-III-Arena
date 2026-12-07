@@ -70,6 +70,7 @@ void SV_SetUserinfo( int index, const char *val ) {
 }
 /** The game's replies to the commands are not checked. */
 void QDECL SV_SendServerCommand( client_t *cl, const char *fmt, ... ) { (void)cl; (void)fmt; }
+void SV_UpdateConfigstrings( client_t *client ) { (void)client; }	/* sv_init.c */
 /** The paths below are linked but must not run here. */
 int FS_FileIsInPAK( const char *filename, int *pChecksum ) { (void)filename; (void)pChecksum; Check( 0, "FS_FileIsInPAK" ); return -1; }
 const char *FS_LoadedPakPureChecksums( void ) { Check( 0, "FS_LoadedPakPureChecksums" ); return ""; }
@@ -343,6 +344,7 @@ static void Connect( int n ) {
 	for ( block = 0; block <= BLOCKS; block++ ) {
 		/* SV_WriteDownloadToClient sent this block; an empty one ends the file */
 		cl->downloadBlockSize[block % MAX_DOWNLOAD_WINDOW] = block < BLOCKS ? MAX_DOWNLOAD_BLKSIZE : 0;
+		cl->downloadCurrentBlock = block + 1;	/* read before it was sent */
 		svs.time += FRAME;
 		Queue( n, va( "nextdl %i", block ) );
 		if ( block == typed ) Queue( n, "say downloading" );
@@ -383,6 +385,7 @@ static void Reload( int n ) {
 	cl->state = CS_CONNECTED;
 	for ( block = 0; block <= BLOCKS; block++ ) {
 		cl->downloadBlockSize[block % MAX_DOWNLOAD_WINDOW] = block < BLOCKS ? MAX_DOWNLOAD_BLKSIZE : 0;
+		cl->downloadCurrentBlock = block + 1;	/* read before it was sent */
 		svs.time += FRAME;
 		Queue( n, va( "nextdl %i", block ) );
 		if ( block == 2 ) Queue( n, "say downloading" );

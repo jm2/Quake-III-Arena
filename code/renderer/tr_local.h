@@ -41,13 +41,25 @@ long myftol( float f );
 #endif
 
 
-/* Preserve valid native conversion/rounding; unsafe derived values become zero. */
+/* Preserve valid native conversion/rounding; unsafe derived values become zero.
+ * The exponent test reads the bits through a union, which GCC defines and
+ * inlines; it used to copy them with Com_Memcpy, an out-of-line call even at
+ * -O2, so every per-vertex conversion made a call (#249).  The bits still go
+ * through a volatile: under -ffast-math (code/unix's release flags) clang
+ * turns a plain bit test into an fpclass test and then assumes NaN and
+ * infinity away, folding it to true (docs/shader-runtime-conversion-
+ * validation.md).  On PowerPC float-to-integer bits go through memory
+ * anyway, so the volatile costs one more store and load. */
 static ID_INLINE qboolean R_FiniteFloat( float value ) {
-	unsigned int bits;
-	volatile unsigned int representation;
-	Com_Memcpy( &bits, &value, sizeof(bits) );
-	representation = bits;
-	return (representation & 0x7f800000u) != 0x7f800000u;
+	union {
+		float			f;
+		unsigned int	i;
+	} bits;
+	volatile unsigned int	representation;
+
+	bits.f = value;
+	representation = bits.i;
+	return ( representation & 0x7f800000u ) != 0x7f800000u;
 }
 
 static ID_INLINE qboolean R_FloatToIntValid( float value ) {
@@ -1423,6 +1435,11 @@ CURVE TESSELATION
 #define PATCH_STITCHING
 
 const char *R_ValidatePatchGrid( int width, int height, const drawVert_t *points );
+// The same check on a caller-owned workspace, so a map preflight allocates one for all its patches.
+typedef struct patchGridWorkspace_s patchGridWorkspace_t;
+patchGridWorkspace_t *R_AllocPatchGridWorkspace( void );
+void R_FreePatchGridWorkspace( patchGridWorkspace_t *workspace );
+const char *R_ValidatePatchGridWorkspace( patchGridWorkspace_t *workspace, int width, int height, const drawVert_t *points );
 srfGridMesh_t *R_SubdividePatchToGrid( int width, int height,
 								drawVert_t points[MAX_PATCH_SIZE*MAX_PATCH_SIZE] );
 srfGridMesh_t *R_GridInsertColumn( srfGridMesh_t *grid, int column, int row, vec3_t point, float loderror );

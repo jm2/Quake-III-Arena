@@ -92,6 +92,8 @@ int Cmd_Argc( void ) { return 1; }	/* a bare getchallenge, as retail clients sen
 void Cmd_TokenizeString( const char *text ) { (void)text; Unreachable(); }
 int FS_FileIsInPAK( const char *filename, int *pChecksum ) { (void)filename; (void)pChecksum; Unreachable(); return -1; }
 cvar_t *sv_strictAuth;
+static cvar_t authServerCvar = { .string = "authorize.example.com" };
+cvar_t *com_authServer = &authServerCvar;
 qboolean NET_StringToAdr( const char *s, netadr_t *a ) { (void)s; (void)a; Unreachable(); return qfalse; }
 cvar_t *Cvar_Get( const char *name, const char *value, int flags ) { (void)name; (void)value; (void)flags; Unreachable(); return NULL; }
 const char *FS_LoadedPakPureChecksums( void ) { Unreachable(); return ""; }
@@ -247,6 +249,10 @@ int main( void ) {
 	Check( clients[0].state == CS_CONNECTED && !strcmp( StoredIP(), "localhost" ), "local connect" );
 	Update( "\\ip\\192.0.2.99:27960\\name\\Player" );
 	Check( !strcmp( StoredIP(), "localhost" ), "local client ip replaced by client value" );
+	/* The engine's copy of the name, which status replies and console lines
+	   print, keeps no control characters that could forge a line. */
+	Update( "\\name\\Two\nLines\r^3Admin\x7f\tX" );
+	Check( !strcmp( clients[0].name, "TwoLines^3AdminX" ), "control characters kept in the engine's name" );
 
 	/* A game that leaves no room for "ip" in ClientConnect must not leave a connected client without one. */
 	gameFillsUserinfo = 1;

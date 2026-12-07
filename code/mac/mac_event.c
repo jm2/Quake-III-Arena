@@ -120,7 +120,7 @@ int	vkeyToQuakeKey[256] = {
 /*0x18*/	'=', '9', '7', '-', '8', '0', ']', 'o',
 /*0x20*/	'u', '[', 'i', 'p', K_ENTER, 'l', 'j', '\'',
 /*0x28*/	'k', ';', '\\', ',', '/', 'n', 'm', '.',
-/*0x30*/	K_TAB, K_SPACE, '`', K_BACKSPACE, 0, K_ESCAPE, 0, K_COMMAND,
+/*0x30*/	K_TAB, K_SPACE, '`', K_BACKSPACE, K_KP_ENTER, K_ESCAPE, 0, K_COMMAND,	// 0x34: a PowerBook's Enter
 /*0x38*/	K_SHIFT, K_CAPSLOCK, K_ALT, K_CTRL, 0, 0, 0, 0,
 /*0x40*/	0, K_KP_DEL, 0, K_KP_STAR, 0, K_KP_PLUS, 0, K_KP_NUMLOCK,
 /*0x48*/	0, 0, 0, K_KP_SLASH, K_KP_ENTER, 0, K_KP_MINUS, 0,
@@ -131,6 +131,32 @@ int	vkeyToQuakeKey[256] = {
 /*0x70*/	0, K_F15, K_INS, K_HOME, K_PGUP, K_DEL, K_F4, K_END,
 /*0x78*/	K_F2, K_PGDN, K_F1, K_LEFTARROW, K_RIGHTARROW, K_DOWNARROW, K_UPARROW, K_POWER
 };
+
+/*
+==================
+Sys_KeyTypesChar
+
+Whether a key's character goes to the text fields (#266).  The Mac gives
+navigation and editing keys ASCII control characters, which Field_CharEvent
+reads as Ctrl shortcuts: Help (0x05) as Ctrl-E, keypad Enter (0x03) as
+Ctrl-C, which cleared the line, and Forward Delete (0x7F) typed a glyph
+after K_DEL had deleted.  Win32 and X11 send no character for these keys.
+Tab, Return, Escape, Backspace and the keypad's digits and operators keep
+theirs; so do printing keys with no Quake key, such as the ISO section key.
+==================
+*/
+static qboolean Sys_KeyTypesChar( int quakeKey ) {
+	switch ( quakeKey ) {
+	case K_UPARROW: case K_DOWNARROW: case K_LEFTARROW: case K_RIGHTARROW:
+	case K_INS: case K_DEL: case K_HOME: case K_END: case K_PGUP: case K_PGDN:
+	case K_F1: case K_F2: case K_F3: case K_F4: case K_F5: case K_F6: case K_F7: case K_F8:
+	case K_F9: case K_F10: case K_F11: case K_F12: case K_F13: case K_F14: case K_F15:
+	case K_KP_ENTER: case K_KP_NUMLOCK: case K_POWER:
+		return qfalse;
+	default:
+		return qtrue;
+	}
+}
 
 void DoKeyDown(EventRecord *event)
 {
@@ -144,6 +170,22 @@ void DoKeyDown(EventRecord *event)
 	quakeKey = vkeyToQuakeKey[ myKeyCode ];
 	if ( quakeKey ) {
 		Sys_QueEvent( Sys_MsecForMacEvent(), SE_KEY, quakeKey, 1, 0, NULL );
+	}
+	if ( !Sys_KeyTypesChar( quakeKey ) ) {
+		return;
+	}
+	// Any other key giving a control character without Control held, such
+	// as a key code missing from the table, types nothing either: only
+	// Return, Tab, Backspace and Escape mean something as characters.
+	if ( !( event->modifiers & controlKey ) && ( myCharCode == 0x7F
+		|| ( myCharCode < ' ' && myCharCode != '\r' && myCharCode != '\t'
+			&& myCharCode != '\b' && myCharCode != 0x1B ) ) ) {
+		return;
+	}
+	// Cmd-V pastes, as everywhere on the Mac: the text fields paste on
+	// Ctrl-V's character.  The V key itself still goes to the binds.
+	if ( ( event->modifiers & cmdKey ) && ( myCharCode == 'v' || myCharCode == 'V' ) ) {
+		myCharCode = 'v' - 'a' + 1;
 	}
 	Sys_QueEvent( Sys_MsecForMacEvent(), SE_CHAR, myCharCode, 0, 0, NULL );
 }
@@ -223,6 +265,13 @@ void	DoOSEvent(EventRecord	*event)
 	// Previously empty, which left the cursor hidden and ISp capturing
 	// input while the game was in the background.
 	if ( ( ( event->message >> 24 ) & 0xFF ) == suspendResumeMessage ) {
+		Sys_LogPrintf( "DoOSEvent: %s\n", ( event->message & resumeFlag ) ? "resume" : "suspend" );
+		// doesActivateOnFGSwitch (mac_resources.r): no activate events
+		// come with suspend and resume, so (un)highlight the front window
+		// here, or it stays highlighted in the background (#19).
+		if ( FrontWindow() ) {
+			HiliteWindow( FrontWindow(), ( event->message & resumeFlag ) != 0 );
+		}
 		if ( event->message & resumeFlag ) {
 			inputSystemSuspended = qfalse;
 			Sys_ResumeInput();
@@ -245,35 +294,49 @@ void	DoOSEvent(EventRecord	*event)
 static qboolean ignoreUpdateEvents = qfalse;
 
 /*
-void DoUpdate(WindowPtr	myWindow)
-{ 
-	GrafPtr		origPort;
-	AGLContext	ctx;
-    
-    // DEBUG: Always act on the main window.
-    // The event.message seems to contain garbage or a different handle on Mac OS 9?
-    // "mismatch 0x3d700001 vs 0x4aa53d70"
-    WindowPtr targetWindow = (WindowPtr)sys_gl.drawable;
+==================
+Apple Events (#19)
 
-    if ( !targetWindow ) {
-        return;
-    }
-
-	GetPort(&origPort);
-	SetPort(targetWindow);
-	BeginUpdate(targetWindow);	
-    EndUpdate(targetWindow);
-	
-	// Only update context if one exists (may not during early init)
-	ctx = aglGetCurrentContext();
-
-	if (ctx != NULL) {
-		aglUpdateContext(ctx);
-	}
-	
-	SetPort(origPort);
-}
+The SIZE resource declares the application high-level event aware, so the
+Finder sends it the required Apple Events: Open Application at launch, Open
+Documents for files dropped on it, and Quit Application from its Shutdown and
+Restart.  Retail installed none, so Shutdown could not quit a running game.
+These run inside AEProcessAppleEvent, which Sys_SendKeyEvents calls,
+possibly from inside the renderer (GLimp_EndFrame, Sys_PumpEvents), so Quit
+only queues the quit command, which shuts the game down as the console's
+quit does (Com_Quit_f) once the frame is over, and the reply is sent.
+==================
 */
+static pascal OSErr Sys_AEOpenApplication( const AppleEvent *event, AppleEvent *reply, long refcon ) {
+	return noErr;
+}
+
+static pascal OSErr Sys_AEOpenDocuments( const AppleEvent *event, AppleEvent *reply, long refcon ) {
+	// the game data comes from baseq3, not from documents
+	Com_Printf( "Ignoring the Finder's Open Documents\n" );
+	return noErr;
+}
+
+static pascal OSErr Sys_AEQuitApplication( const AppleEvent *event, AppleEvent *reply, long refcon ) {
+	Cbuf_ExecuteText( EXEC_APPEND, "quit\n" );
+	return noErr;
+}
+
+static void Sys_InstallAppleEventHandler( AEEventID id, AEEventHandlerProcPtr handler ) {
+	OSErr	err;
+
+	err = AEInstallEventHandler( kCoreEventClass, id, NewAEEventHandlerUPP( handler ), 0, false );
+	if ( err ) {
+		Com_Printf( "AEInstallEventHandler failed: %i\n", (int)err );
+	}
+}
+
+void Sys_InitAppleEvents( void ) {
+	Sys_InstallAppleEventHandler( kAEOpenApplication, Sys_AEOpenApplication );
+	Sys_InstallAppleEventHandler( kAEOpenDocuments, Sys_AEOpenDocuments );
+	Sys_InstallAppleEventHandler( kAEQuitApplication, Sys_AEQuitApplication );
+}
+
 //
 // DoUpdate
 //
@@ -289,6 +352,12 @@ void DoUpdate(WindowPtr	myWindow)
 	GetPort(&origPort);
 	SetPort(myWindow);
 	BeginUpdate(myWindow);
+	// The game window is redrawn every frame, but the console window only
+	// when written to: redraw it here, or a part uncovered by another
+	// window stays blank (#19).
+	if ( (void*)myWindow != (void*)sys_gl.drawable ) {
+		Sys_ConsoleDraw( myWindow );
+	}
 	EndUpdate(myWindow);
 
 	// Keep AGL in sync when the game window itself took the update. This
@@ -302,6 +371,10 @@ void DoUpdate(WindowPtr	myWindow)
 	SetPort(origPort);
 }
 
+// Nothing to do: the Window Manager highlights the window, the game window
+// has no controls and is redrawn every frame, and suspend and resume (which
+// do not send activate events, as the SIZE resource sets
+// doesActivateOnFGSwitch) are handled by DoOSEvent.
 void DoActivate( WindowPtr myWindow, int myModifiers) {
 
 }
@@ -403,10 +476,12 @@ qboolean Sys_WaitEvent( long sleepTicks, qboolean *cancel ) {
     }
 	
 	//Sys_LogPrintf("Sys_SendKeyEvents: Start\n");
-	if ( !glConfig.isFullscreen || sys_waitNextEvent->value ) {
+	if ( !glConfig.isFullscreen || inputSystemSuspended || sys_waitNextEvent->value ) {
 		// this call involves 68k code and task switching.
 		// do it on the desktop, or if they explicitly ask for
-		// it when fullscreen
+		// it when fullscreen. In the background it is the only way to
+		// hear of the resume, and GetOSEvent would take the front
+		// application's keys
 		gotEvent = WaitNextEvent(mask, &event, sleepTicks, nil);
 	} else {
 		gotEvent = GetOSEvent( mask, &event );
@@ -480,10 +555,56 @@ qboolean Sys_WaitEvent( long sleepTicks, qboolean *cancel ) {
 			DoOSEvent(&event);
             Sys_LogPrintf("Sys_SendKeyEvents: osEvt done\n");
 		break;
+		case kHighLevelEvent:
+			// the Finder's Apple Events, to Sys_InitAppleEvents' handlers;
+			// any other is answered errAEEventNotHandled
+			AEProcessAppleEvent(&event);
+		break;
 		default:
             //Sys_LogPrintf("Sys_SendKeyEvents: default %d\n", event.what);
 		break;
 	}
     //Sys_LogPrintf("Sys_SendKeyEvents: Done\n");
 	return qtrue;
+}
+
+/*
+==================
+Sys_ComeToFront
+
+Called before the game takes the whole display. A click elsewhere while the
+game loads sends it to the background, and a fullscreen game there can be
+seen but has no mouse. Gives up after FRONT_TICKS: another application may
+refuse to let go, under a modal dialog, say.
+==================
+*/
+#define FRONT_TICKS		180
+void Sys_ComeToFront( void ) {
+	ProcessSerialNumber	self, front;
+	unsigned long		start;
+	Boolean				same;
+
+	if ( GetCurrentProcess( &self ) != noErr ) {
+		return;
+	}
+	start = TickCount();
+	while ( 1 ) {
+		// first, so a suspend that is already waiting counts
+		Sys_WaitEvent( 1, NULL );
+
+		// there may be no front process for a moment, between two
+		if ( GetFrontProcess( &front ) != noErr || SameProcess( &self, &front, &same ) != noErr ) {
+			same = false;
+		}
+		if ( same && !inputSystemSuspended ) {
+			return;
+		}
+		if ( TickCount() - start > FRONT_TICKS ) {
+			Com_Printf( "WARNING: could not bring the game to the front\n" );
+			return;
+		}
+		if ( !same ) {
+			SetFrontProcess( &self );
+		}
+	}
 }

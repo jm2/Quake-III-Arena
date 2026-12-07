@@ -3,21 +3,49 @@
 
 $ErrorActionPreference = "Stop"
 
+# Work from the repository root whatever the caller's location (issue #231):
+# run again from there, then give the caller back its location. Its own stack
+# holds that location, as a failed run can leave build_mac pushed.
+if (-not $Quake3AtRepositoryRoot -and (Get-Location).ProviderPath -ne $PSScriptRoot) {
+    $Quake3AtRepositoryRoot = $true
+    $Quake3CallerLocation = (Get-Location).ProviderPath	# for a relative --data
+    Push-Location -LiteralPath $PSScriptRoot -StackName Quake3Caller
+    try {
+        & $PSCommandPath @args
+        exit $LASTEXITCODE
+    }
+    finally {
+        Pop-Location -StackName Quake3Caller
+    }
+}
+
 function Show-Usage {
-    Write-Host "Usage: .\build_mac.ps1 [package|--package] [--base-only|--team-arena] [-h|--help]"
+    Write-Host "Usage: .\build_mac.ps1 [package|--package] [--base-only|--team-arena] [--bringup]"
+    Write-Host "                       [--data=DIR] [--offline] [-h|--help]"
     Write-Host ""
     Write-Host "  (no args)            Configure, build, and validate the launchable Quake3"
-    Write-Host "                       application: build_mac\Quake3.bin (MacBinary),"
-    Write-Host "                       Quake3.dsk (HFS image) and Quake3.ad + %Quake3.ad"
-    Write-Host "                       (AppleDouble). No game data is needed."
-    Write-Host "  package, --package   Build, then add retail game data and assemble a"
-    Write-Host "                       Mac OS 9 install image."
+    Write-Host "                       application: build_mac\Quake3.bin (MacBinary) and"
+    Write-Host "                       Quake3.ad + %Quake3.ad (AppleDouble). No game data is"
+    Write-Host "                       needed."
+    Write-Host "  package, --package   Build, then add retail game data and write a Disk Copy"
+    Write-Host "                       install image (Quake3_Install.img.bin) and the bare"
+    Write-Host "                       application(s) under release_mac."
     Write-Host "  --base-only          Build only Quake3 (the default)."
     Write-Host "  --team-arena         Build Quake3 and Quake3_TeamArena."
+    Write-Host "  --bringup            Build at -O0 instead of the optimized default."
+    Write-Host "  --data=DIR           Package mode: look for the retail baseq3 (and"
+    Write-Host "                       missionpack) folders under DIR only. The default is"
+    Write-Host "                       the repository. Every pak must be one of id's retail"
+    Write-Host "                       paks (pak_identity.py), or packaging stops."
+    Write-Host "  --offline            Package mode: never download the 1.32 point release;"
+    Write-Host "                       its paks must already be beside the retail pak0.pk3."
 }
 
 $PackageMode = $false
+$DataRoot = (Get-Location).ProviderPath
+$OfflineMode = $false
 $TeamArenaMode = "OFF"
+$BringupMode = "OFF"
 $PackageModeSet = $false
 $TeamArenaModeSet = $false
 foreach ($Argument in $args) {
@@ -46,6 +74,29 @@ foreach ($Argument in $args) {
             $TeamArenaModeSet = $true
             break
         }
+        "--bringup" {
+            $BringupMode = "ON"
+            break
+        }
+        { $_ -like "--data=*" } {
+            $DataArgument = $_.Substring(7)
+            if (-not $DataArgument) {
+                throw "--data directory '' does not exist."
+            }
+            $DataBase = if ($Quake3CallerLocation) { $Quake3CallerLocation } else { (Get-Location).ProviderPath }
+            if (-not [System.IO.Path]::IsPathRooted($DataArgument)) {
+                $DataArgument = Join-Path $DataBase $DataArgument
+            }
+            if (-not (Test-Path -LiteralPath $DataArgument -PathType Container)) {
+                throw "--data directory '$($_.Substring(7))' does not exist."
+            }
+            $DataRoot = (Resolve-Path -LiteralPath $DataArgument).ProviderPath
+            break
+        }
+        "--offline" {
+            $OfflineMode = $true
+            break
+        }
         { $_ -in @("-h", "--help") } {
             Show-Usage
             exit 0
@@ -57,9 +108,74 @@ foreach ($Argument in $args) {
     }
 }
 
+# Reproducible builds (issue #405): GCC's __DATE__ and the application and
+# image dates come from SOURCE_DATE_EPOCH. A caller's value wins; otherwise it
+# is the last commit's time, when this is a git checkout, so every build of a
+# commit gives the same bytes. The environment is the caller's session, so
+# run again with the default set and remove it afterwards.
+if (-not $env:SOURCE_DATE_EPOCH -and (Get-Command "git" -ErrorAction SilentlyContinue)) {
+    # Outside a checkout, or in one git refuses (dubious ownership), git
+    # fails and writes to stderr. Windows PowerShell 5.1 turns that stderr
+    # into a terminating error under "Stop", so ask with "Continue".
+    $PreviousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $GitTop = git rev-parse --show-toplevel 2>$null
+        $GitTopStatus = $LASTEXITCODE
+        $CommitTime = $null
+        if ($GitTopStatus -eq 0 -and $GitTop -and
+            [System.IO.Path]::GetFullPath("$GitTop").TrimEnd('\', '/') -eq
+            [System.IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\', '/')) {
+            $CommitTime = git log -1 --format=%ct 2>$null
+            if ($LASTEXITCODE -ne 0) { $CommitTime = $null }
+        }
+    }
+    catch {
+        $CommitTime = $null
+    }
+    finally {
+        $ErrorActionPreference = $PreviousPreference
+    }
+    if ($CommitTime) {
+        $env:SOURCE_DATE_EPOCH = "$CommitTime".Trim()
+        try {
+            & $PSCommandPath @args
+            exit $LASTEXITCODE
+        }
+        finally {
+            Remove-Item Env:SOURCE_DATE_EPOCH -ErrorAction SilentlyContinue
+        }
+    }
+}
+if ($env:SOURCE_DATE_EPOCH) {
+    Write-Host "SOURCE_DATE_EPOCH=$env:SOURCE_DATE_EPOCH"
+}
+
 # Add default MSYS2 binary path if it exists
 if (Test-Path "C:\msys64\usr\bin") {
     $env:PATH = "C:\msys64\mingw64\bin;C:\msys64\usr\bin;$env:PATH"
+}
+
+# Every program the build needs, checked before anything is done (issue #231).
+$MissingCommands = @(@("cmake", "python") | Where-Object {
+    -not (Get-Command $_ -ErrorAction SilentlyContinue)
+})
+# Package mode writes an HFS image with one of these.
+$MkIsoFs = $null
+if ($PackageMode) {
+    if (Get-Command "genisoimage" -ErrorAction SilentlyContinue) {
+        $MkIsoFs = "genisoimage"
+    }
+    elseif (Get-Command "mkisofs" -ErrorAction SilentlyContinue) {
+        $MkIsoFs = "mkisofs"
+    }
+    else {
+        # A normal ZIP does not preserve the application's resource fork.
+        $MissingCommands += "genisoimage (or mkisofs)"
+    }
+}
+if ($MissingCommands.Count -ne 0) {
+    throw "Required commands not found: $($MissingCommands -join ', '). Install them and run build_mac.ps1 again; nothing was built."
 }
 
 $BuildDir = "build_mac"
@@ -135,7 +251,10 @@ function Install-PreparedOpenGLSupport {
 if (-not (Install-PreparedOpenGLSupport)) {
     Write-Host "Retro68 compiler or prepared OpenGL SDK support not found." -ForegroundColor Yellow
     Write-Host "Running setup_retro68.ps1..."
-    .\setup_retro68.ps1
+    & (Join-Path $PSScriptRoot "setup_retro68.ps1")
+    if ($LASTEXITCODE -ne 0) {
+        throw "setup_retro68.ps1 failed (exit status $LASTEXITCODE)."
+    }
     if (-not (Install-PreparedOpenGLSupport)) {
         throw "Retro68 setup did not install the compiler, prepared gl.h/agl.h headers, and OpenGL import library."
     }
@@ -155,7 +274,7 @@ elseif ($LASTEXITCODE -ne 0) {
 }
 
 # Add tools dir to PATH for this session
-$env:PATH = "$ToolsDir;$env:PATH"
+$env:PATH = "$ToolsDir$([System.IO.Path]::PathSeparator)$env:PATH"
 
 # Enter build dir
 Push-Location $BuildDir
@@ -169,7 +288,8 @@ Write-Host "Configuring CMake..." -ForegroundColor Green
 # period and passes "$Variable" inside it through unexpanded.
 cmake .. "-DCMAKE_TOOLCHAIN_FILE=../cmake/Retro68.toolchain.cmake" `
     "-DCMAKE_BUILD_TYPE=Release" `
-    "-DBUILD_TEAM_ARENA=$TeamArenaMode"
+    "-DBUILD_TEAM_ARENA=$TeamArenaMode" `
+    "-DQ3_BRINGUP=$BringupMode"
 
 if ($LASTEXITCODE -ne 0) {
     Write-Host "CMake configuration failed." -ForegroundColor Red
@@ -242,20 +362,29 @@ if ($LASTEXITCODE -eq 0) {
             throw "PEF validation failed for $Pef (need Joy!peff/pwpc and at least 1 MiB)."
         }
         Write-Host "PEF validation OK: $Pef"
-        python ..\mac_app.py verify --pef $Pef "$App.bin" "$App.dsk" "%$App.ad"
+        python ..\mac_app.py verify --pef $Pef "$App.bin" "%$App.ad"
         if ($LASTEXITCODE -ne 0) {
             throw "$App is not a complete Classic application."
         }
-        # The PEF's SHA-256 and the toolchain that built it (issue #227).
+        # The PEF's SHA-256 and the toolchain that built it (issue #227). A
+        # manifest that does not hash this PEF describes another build (#406).
         if (-not (Test-Path "$App.manifest.txt")) {
             throw "The build did not write $App.manifest.txt next to $Pef."
+        }
+        $ManifestSha256 = @(Get-Content "$App.manifest.txt" |
+            Where-Object { $_ -cmatch "^pef_sha256=" } |
+            ForEach-Object { $_.Substring(11) }) -join ","
+        $PefSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $Pef).Hash.ToLowerInvariant()
+        if ($ManifestSha256 -cne $PefSha256) {
+            Write-Host "Error: $App.manifest.txt records pef_sha256=$(if ($ManifestSha256) { $ManifestSha256 } else { '(none)' }),"
+            Write-Host "but $Pef has SHA-256 $PefSha256."
+            throw "$App.manifest.txt does not describe $Pef."
         }
     }
 
     Write-Host "Build complete. Launchable Classic application(s) in build_mac:" -ForegroundColor Green
     foreach ($App in $Applications) {
-        Write-Host "  $App.bin (MacBinary), $App.dsk (HFS disk image),"
-        Write-Host "  $App.ad + %$App.ad (AppleDouble)"
+        Write-Host "  $App.bin (MacBinary), $App.ad + %$App.ad (AppleDouble)"
         Write-Host "  $App.manifest.txt (PEF SHA-256 and Retro68 toolchain):"
         Get-Content "$App.manifest.txt" |
             Where-Object { $_ -match "^(pef_sha256|gcc_version|retro68_commit|retro68_pinned)=" } |
@@ -289,6 +418,17 @@ if ($PackageMode) {
     # binaries or assets left by a different CMake configuration.
     if (Test-Path $ContentDir) { Remove-Item -Recurse -Force $ContentDir }
     if (Test-Path $TempDir) { Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue }
+    # Remove every output an earlier package run left before anything can
+    # fail, so a failed run never leaves them looking current: the install
+    # image, the old binaries-only image, and each bare application and
+    # manifest (a Team Arena package followed by a base-only one must not
+    # leave the old Team Arena application behind).
+    foreach ($Stale in "Quake3_Install.img.bin", "Quake3_Bin.img", "Quake3_Bin.img.bin",
+            "bin_content", "Quake3.bin", "Quake3.manifest.txt",
+            "Quake3_TeamArena.bin", "Quake3_TeamArena.manifest.txt") {
+        $StalePath = Join-Path $ReleaseRoot $Stale
+        if (Test-Path $StalePath) { Remove-Item -Recurse -Force $StalePath }
+    }
     if (-not (Test-Path $BaseQ3Dir)) { New-Item -ItemType Directory -Path $BaseQ3Dir -Force | Out-Null }
     if (-not (Test-Path $TempDir)) { New-Item -ItemType Directory -Path $TempDir -Force | Out-Null }
     
@@ -296,13 +436,29 @@ if ($PackageMode) {
     # applications themselves come from the build step above.
     Write-Host "Checking for assets..."
     
-    # Search recursively for pak0.pk3 in current directory, excluding release_mac
-    $LocalPak = Get-ChildItem -Path . -Filter "pak0.pk3" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "baseq3" -and $_.FullName -notmatch "release_mac" } | Select-Object -First 1
-    $MissionPak = Get-ChildItem -Path . -Filter "pak0.pk3" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "missionpack" -and $_.FullName -notmatch "release_mac" } | Select-Object -First 1
+    # Find pak0.pk3 inside a folder named exactly baseq3 (or missionpack),
+    # under the data root (--data, else the repository), outside release_mac.
+    # Every pak beside it ships in the image, so more than one candidate is
+    # refused rather than taking whichever comes first, and pak_identity.py
+    # checks each pak against id's retail checksums below (#22).
+    function Find-RetailPak0([string]$GameDir) {
+        $Found = @(Get-ChildItem -LiteralPath $DataRoot -Filter "pak0.pk3" -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Directory.Name -eq $GameDir -and
+                           $_.LinkType -ne "SymbolicLink" -and
+                           ($_.FullName -split '[\\/]') -notcontains "release_mac" })
+        if ($Found.Count -gt 1) {
+            throw ("More than one $GameDir\pak0.pk3 was found; leave only the one to package:`n    " +
+                   (($Found | ForEach-Object { $_.FullName }) -join "`n    "))
+        }
+        return $Found | Select-Object -First 1
+    }
+    $LocalPak = Find-RetailPak0 "baseq3"
+    $MissionPak = Find-RetailPak0 "missionpack"
 
     if ($LocalPak) {
         Write-Host "Found Base Game Data at $($LocalPak.FullName)"
         Get-ChildItem -Path $LocalPak.Directory.FullName -Filter "pak*.pk3" -File |
+            Where-Object { $_.LinkType -ne "SymbolicLink" } |
             Copy-Item -Destination $BaseQ3Dir -Force
         
         if ($BuildTeamArena) {
@@ -312,45 +468,80 @@ if ($PackageMode) {
             Write-Host "Found Team Arena Data at $($MissionPak.FullName)"
             if (-not (Test-Path $MissionPackDir)) { New-Item -ItemType Directory -Path $MissionPackDir -Force | Out-Null }
             Get-ChildItem -Path $MissionPak.Directory.FullName -Filter "pak*.pk3" -File |
+                Where-Object { $_.LinkType -ne "SymbolicLink" } |
                 Copy-Item -Destination $MissionPackDir -Force
         }
 
-        # Check for Updates (pak1-8)
+        # The 1.32 point release is baseq3 pak1-pak8 and missionpack
+        # pak1-pak3: download it if any is missing, as an install updated
+        # only to an earlier point release has some of them.
         $NeedUpdate = $false
-        if (-not (Test-Path "$BaseQ3Dir\pak1.pk3")) { $NeedUpdate = $true }
-        
-        if ($BuildTeamArena -and
-            -not (Test-Path "$MissionPackDir\pak1.pk3")) {
-            $NeedUpdate = $true
+        foreach ($Pak in 1..8) {
+            if (-not (Test-Path -LiteralPath (Join-Path $BaseQ3Dir "pak$Pak.pk3"))) { $NeedUpdate = $true }
+        }
+        if ($BuildTeamArena) {
+            foreach ($Pak in 1..3) {
+                if (-not (Test-Path -LiteralPath (Join-Path $MissionPackDir "pak$Pak.pk3"))) { $NeedUpdate = $true }
+            }
         }
 
+        if ($NeedUpdate -and $OfflineMode) {
+            throw ("The 1.32 point release paks are not beside the retail pak0.pk3, " +
+                "and --offline forbids downloading them.")
+        }
         if ($NeedUpdate) {
             Write-Host "Downloading Updates (BaseQ3 / MissionPack)..." -ForegroundColor Yellow
+            # The 1.32 point release paks, as ioquake3 hosts them. They go
+            # into the image people install from, so the zip must be the one
+            # pinned here (its paks are dated 2002; the zip was made in 2019).
             $PrUrl = "https://files.ioquake3.org/quake3-latest-pk3s.zip"
             $PrFile = Join-Path $TempDir "quake3-latest-pk3s.zip"
+            $PrSha256 = "95a811825a43260b2c52af97ef6f2c26fcc16d0032b3a132d6c4b20457a10ced"
+            $PrExtract = Join-Path $TempDir "pr_extract"
+            foreach ($Old in @($PrFile, $PrExtract)) {
+                if (Test-Path $Old) { Remove-Item -Recurse -Force $Old }
+            }
             
-            Invoke-WebRequest -Uri $PrUrl -OutFile $PrFile
+            try { Invoke-WebRequest -Uri $PrUrl -OutFile $PrFile }
+            catch {
+                Write-Host "Warning: $($_.Exception.Message)" -ForegroundColor Yellow
+                if (Test-Path $PrFile) { Remove-Item -Force $PrFile }
+            }
             
             if (Test-Path $PrFile) {
+                $PrActual = (Get-FileHash -Algorithm SHA256 $PrFile).Hash.ToLowerInvariant()
+                if ($PrActual -ne $PrSha256) {
+                    Remove-Item -Force $PrFile
+                    throw "$PrUrl has SHA-256 $PrActual, not the pinned $PrSha256. Refusing to package it."
+                }
                 Write-Host "Extracting Updates..."
-                $PrExtract = Join-Path $TempDir "pr_extract"
                 Expand-Archive -Path $PrFile -DestinationPath $PrExtract -Force
                 
                 Write-Host "Copying BaseQ3 Updates..."
-                Get-ChildItem -Path $PrExtract -Recurse -Filter "pak*.pk3" | Where-Object { $_.FullName -match "baseq3" } | ForEach-Object {
+                Get-ChildItem -Path $PrExtract -Recurse -File -Filter "pak*.pk3" | Where-Object { $_.Directory.Name -eq "baseq3" } | ForEach-Object {
                     Copy-Item $_.FullName "$BaseQ3Dir" -Force
                 }
                 
                 if ($BuildTeamArena -and $MissionPak) {
                     Write-Host "Copying MissionPack Updates..."
-                    Get-ChildItem -Path $PrExtract -Recurse -Filter "pak*.pk3" | Where-Object { $_.FullName -match "missionpack" } | ForEach-Object {
+                    Get-ChildItem -Path $PrExtract -Recurse -File -Filter "pak*.pk3" | Where-Object { $_.Directory.Name -eq "missionpack" } | ForEach-Object {
                         Copy-Item $_.FullName "$MissionPackDir" -Force
                     }
                 }
             }
             else {
-                Write-Host "Warning: Failed to download Updates." -ForegroundColor Yellow
+                throw ("The 1.32 point release could not be downloaded from $PrUrl. " +
+                    "Put its paks beside the retail pak0.pk3, or retry when online.")
             }
+        }
+
+        # Every pak in the image must be id's: a demo, a different release
+        # or an edited pak would fail on pure servers or not load (#22).
+        python pak_identity.py verify baseq3 $BaseQ3Dir
+        if ($LASTEXITCODE -ne 0) { throw "The baseq3 paks are not id's retail paks." }
+        if ($BuildTeamArena) {
+            python pak_identity.py verify missionpack $MissionPackDir
+            if ($LASTEXITCODE -ne 0) { throw "The missionpack paks are not id's retail paks." }
         }
     }
     else {
@@ -394,19 +585,7 @@ if ($PackageMode) {
         Copy-ClassicApplication $App $AppDir
     }
 
-    # 3. Create Image
-    # Check for mkisofs/genisoimage
-    if (Get-Command "genisoimage" -ErrorAction SilentlyContinue) {
-        $MkIsoFs = "genisoimage"
-    }
-    elseif (Get-Command "mkisofs" -ErrorAction SilentlyContinue) {
-        $MkIsoFs = "mkisofs"
-    }
-    else {
-        throw ("An HFS-capable genisoimage or mkisofs is required. A normal ZIP " +
-            "does not preserve this application's resource fork.")
-    }
-    
+    # 3. Create Image ($MkIsoFs was chosen before the build)
     Write-Host "Creating HFS Disk Image..."
     
     # Mapping file (EXTN XLate CREATOR TYPE Comment); the codes must be quoted
@@ -420,24 +599,45 @@ if ($PackageMode) {
     )
     
     # Run mkisofs (Hybrid HFS)
-    # Using 'iso ' type code later to identify it as ISO9660
     $ImageName = Join-Path $ReleaseRoot "Quake3_Install.img"
     if (Test-Path $ImageName) { Remove-Item $ImageName -Force }
-    & $MkIsoFs -hfs -double -map $MappingFile -o $ImageName -V "Quake 3 Arena" $ContentDir | Out-Null
+    # The image records each file's modification time: make them all
+    # SOURCE_DATE_EPOCH (issue #405; nothing happens when it is unset).
+    python mac_app.py set-dates $ContentDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not set the dates of $ContentDir."
+    }
+    # In UTC, the ISO directory records' dates do not depend on the host's
+    # time zone. genisoimage stamps the volume dates with the time it runs;
+    # with SOURCE_DATE_EPOCH, mac_app.py writes that over them.
+    $CallerTZ = $env:TZ
+    $env:TZ = "UTC"
+    try {
+        & $MkIsoFs -hfs -double -map $MappingFile -o $ImageName -V "Quake 3 Arena" $ContentDir | Out-Null
+    }
+    finally {
+        if ($null -eq $CallerTZ) { Remove-Item Env:TZ -ErrorAction SilentlyContinue }
+        else { $env:TZ = $CallerTZ }
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "HFS image creation failed for $ImageName."
+    }
+    python mac_app.py set-dates $ImageName
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not set the dates of $ImageName."
     }
     
     if ((Test-Path $ImageName) -and (Get-Item $ImageName).Length -gt 0) {
         Test-ImageApplications $ImageName
         Write-Host "Image created: $ImageName" -ForegroundColor Green
         
-        # MacBinary Encode
-        # Type: 'iso ' (ISO Image), Creator: dCpy (Disk Copy)
-        Write-Host "Encoding as MacBinary II..."
+        # Disk Copy 6.3.3, which Mac OS 9 ships, mounts only its own formats.
+        # ndif_image.py adds the 'bcem' resource that makes the unchanged
+        # volume a read/write NDIF image, typed dimg/ddsk (see build_mac.sh).
+        Write-Host "Encoding as a Disk Copy image in MacBinary II..."
         $BinName = Join-Path $ReleaseRoot "Quake3_Install.img.bin"
         if (Test-Path $BinName) { Remove-Item $BinName -Force }
-        python macbinary_encode.py $ImageName $BinName "iso " "dCpy"
+        python ndif_image.py $ImageName $BinName "Quake 3 Arena"
         if ($LASTEXITCODE -ne 0) {
             throw "MacBinary encoding failed for $ImageName."
         }
@@ -454,47 +654,15 @@ if ($PackageMode) {
         throw "HFS image output is missing or empty: $ImageName"
     }
     
-    # ---------------------------------------------------------
-    # Create Binary-Only Image
-    # ---------------------------------------------------------
-    Write-Host "Creating Binaries-Only Image..."
-    $BinImgName = Join-Path $ReleaseRoot "Quake3_Bin.img"
-    if (Test-Path $BinImgName) { Remove-Item $BinImgName -Force }
-    $BinContentDir = Join-Path $ReleaseRoot "bin_content"
-    if (Test-Path $BinContentDir) { Remove-Item -Recurse -Force $BinContentDir }
-    New-Item -ItemType Directory -Path $BinContentDir | Out-Null
-    
+    # The bare applications, for redeploying after a rebuild.
     foreach ($App in $Applications) {
-        Copy-ClassicApplication $App $BinContentDir
-    }
-    
-    & $MkIsoFs -hfs -double -map $MappingFile -o $BinImgName -V "Quake 3 Binaries" $BinContentDir | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "HFS image creation failed for $BinImgName."
-    }
-    
-    if ((Test-Path $BinImgName) -and (Get-Item $BinImgName).Length -gt 0) {
-        Test-ImageApplications $BinImgName
-        Write-Host "Encoding Binaries Image..."
-        $BinBinName = Join-Path $ReleaseRoot "Quake3_Bin.img.bin"
-        if (Test-Path $BinBinName) { Remove-Item $BinBinName -Force }
-        python macbinary_encode.py $BinImgName $BinBinName "iso " "dCpy"
-        if ($LASTEXITCODE -ne 0) {
-            throw "MacBinary encoding failed for $BinImgName."
-        }
-        if ((Test-Path $BinBinName) -and (Get-Item $BinBinName).Length -gt 128) {
-            Write-Host "Package created: $BinBinName" -ForegroundColor Green
-            Remove-Item $BinImgName -Force
-        }
-        else {
-            throw "MacBinary output is missing or empty: $BinBinName"
-        }
-    }
-    else {
-        throw "HFS image output is missing or empty: $BinImgName"
+        Copy-Item -Force (Join-Path $BuildDir "$App.bin") $ReleaseRoot
+        Copy-Item -Force (Join-Path $BuildDir "$App.manifest.txt") $ReleaseRoot
+        Write-Host "Application copied: $(Join-Path $ReleaseRoot "$App.bin")" -ForegroundColor Green
     }
     
     # Cleanup
     Write-Host "Cleaning up temp files..."
     Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
 }
+exit 0

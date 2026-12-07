@@ -10,7 +10,7 @@ endif()
 # not yet validated on Mac OS 9. Re-enable with -DBUILD_TEAM_ARENA=ON.
 option(BUILD_TEAM_ARENA "Build the Quake3_TeamArena (mission pack) executable" OFF)
 
-# Debug-friendly flags. We deliberately do NOT use:
+# We deliberately do NOT use:
 #   -ffunction-sections / -fdata-sections / -Wl,--gc-sections : section GC can
 #       drop XCOFF sections (TOC entries, init/fini glue, weak refs) that
 #       MakePEF needs to emit a valid PEF, producing a binary that loads but
@@ -24,7 +24,30 @@ option(BUILD_TEAM_ARENA "Build the Quake3_TeamArena (mission pack) executable" O
 # defines CHAR_WIDTH (colliding with ui_shared.h). Q3 is C89/GNU89-era code.
 # -fgnu89-inline: ID_INLINE is plain 'inline'; C99 inline semantics emit no
 # external definition (undefined refs to AAS_*_inline at -O0), GNU89 does.
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=gnu99 -fgnu89-inline -O0 -g -fno-strict-aliasing")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=gnu99 -fgnu89-inline -O2 -g -fno-strict-aliasing")
+
+# The optimized build is the default. Q3_BRINGUP keeps -O0, whose reloads of
+# every variable and plain frames make a hang or crash on new hardware easier
+# to read. -g stays either way: it costs no code, and mac_symbolize.py needs
+# the XCOFF symbols. The flags beside -O2 keep what the code relies on:
+#   -fwrapv: signed overflow wraps. FS_SetRestrictions' LCG once miscompiled
+#       at -O2 without it (PR #430), and id's code assumes it elsewhere.
+#   -fno-delete-null-pointer-checks: low memory is mapped on Mac OS 9, so a
+#       NULL dereference carries on and a later NULL check still has to run.
+#   -ffp-contract=off: no fused multiply-add. fmadds rounds once, so Pmove
+#       and friends would not match the x86 peers of a network game.
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fwrapv -fno-delete-null-pointer-checks -ffp-contract=off")
+# -fno-aggressive-loop-optimizations: a loop's own bound stays. GCC otherwise
+# assumes no iteration indexes past an array, and drops the second test of
+# `for ( j = 0; a[j] && j < MAX; j++ )`. That crashed the ET port. Clang, which
+# run_duplicate_global_tests.sh can use, rejects the flag.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  string(APPEND CMAKE_C_FLAGS " -fno-aggressive-loop-optimizations")
+endif()
+option(Q3_BRINGUP "Build at -O0 for hardware bring-up instead of the optimized build" OFF)
+if(Q3_BRINGUP)
+  string(REPLACE " -O2 " " -O0 " CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
+endif()
 
 # -fsigned-char: Retro68's PowerPC GCC defaults to unsigned 'char'
 # (__CHAR_UNSIGNED__), but retail 1.32c was built with signed 'char' (x86,
@@ -46,16 +69,18 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsigned-char")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wformat=2 -Wno-format-nonliteral -Werror=format -Werror=format-security -Wno-error=format-overflow -Wno-error=format-truncation")
 
 # CMake appends CMAKE_C_FLAGS_<CONFIG> *after* CMAKE_C_FLAGS on the compile
-# line, and the Release defaults are "-O3 -DNDEBUG" — which silently overrode
-# the -O0 -g above (the last -O flag wins). Clear the per-config flags so the
-# debug-friendly flags actually take effect; build_mac.sh passes
+# line, and the Release defaults are "-O3 -DNDEBUG" — which would silently
+# override the -O flag above (the last one wins) and add NDEBUG. Clear the
+# per-config flags so those above are the ones used; build_mac.sh passes
 # -DCMAKE_BUILD_TYPE=Release.
 set(CMAKE_C_FLAGS_RELEASE "")
 set(CMAKE_CXX_FLAGS_RELEASE "")
 
+# No checkout paths in the PEF (issue #405): -ffile-prefix-map.
+include("${CMAKE_SOURCE_DIR}/cmake/Quake3PrefixMap.cmake")
+
 # Global definitions
 add_definitions(-D__MACOS__ -D__POWERPC__ -DBOTLIB -DQ3_STATIC)
-add_definitions(-DQUAKEDATA="/Quake3/") # Default path, adjustable
 
 include_directories(
     ${CMAKE_SOURCE_DIR}/code/game
@@ -84,14 +109,33 @@ file(GLOB COMMON_SRCS code/qcommon/*.c)
 file(GLOB SERVER_SRCS code/server/*.c)
 file(GLOB CLIENT_SRCS code/client/*.c)
 file(GLOB RENDERER_SRCS code/renderer/*.c)
-file(GLOB MAC_SRCS code/mac/*.c code/mac/*.cc code/mac/*.r)
+# The revision built, for the first line of the boot log (mac_main.c).
+find_package(Git QUIET)
+set(QUAKE3_BUILD_REV "unknown")
+if(GIT_FOUND)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_SOURCE_DIR}" rev-parse --short=10 HEAD
+        OUTPUT_VARIABLE quake3_git_rev OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE quake3_git_result ERROR_QUIET)
+    if(quake3_git_result EQUAL 0)
+        set(QUAKE3_BUILD_REV "${quake3_git_rev}")
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_SOURCE_DIR}" diff --quiet HEAD -- code
+            RESULT_VARIABLE quake3_git_dirty ERROR_QUIET)
+        if(NOT quake3_git_dirty EQUAL 0)
+            string(APPEND QUAKE3_BUILD_REV "-modified")
+        endif()
+    endif()
+endif()
+set_source_files_properties("${CMAKE_SOURCE_DIR}/code/mac/mac_main.c"
+    PROPERTIES COMPILE_DEFINITIONS "Q3_BUILD_REV=\"${QUAKE3_BUILD_REV}\"")
+
+# The .r resource sources are not compiled; Rez builds them below.
+file(GLOB MAC_SRCS code/mac/*.c code/mac/*.cc)
 # mac_consolehooks.cc replaces libRetroConsole's InitConsole.cc (issues #10 and
 # #263) and builds retro::ConsoleWindow from the pinned Retro68 source's headers.
 set_source_files_properties("${CMAKE_SOURCE_DIR}/code/mac/mac_consolehooks.cc"
     PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/tools/Retro68-src/Console")
 file(GLOB BOTLIB_SRCS code/botlib/*.c)
 file(GLOB JPEG_SRCS code/jpeg-6/*.c)
-file(GLOB NULL_SRCS code/null/*.c) # Might need null implementations for some things?
 
 # Exclude incompatible/architecture-specific files
 list(REMOVE_ITEM COMMON_SRCS 
@@ -173,13 +217,8 @@ target_compile_definitions(cgame_obj PRIVATE
     -DCGAME_MODULE
 )
 
+# code/ui is the Team Arena UI (ui_mp_obj below); Quake3 links q3_ui.
 file(GLOB UI_SRCS code/ui/*.c)
-add_library(ui_obj STATIC ${UI_SRCS})
-target_compile_definitions(ui_obj PRIVATE
-    -DvmMain=UI_vmMain
-    -DdllEntry=UI_dllEntry
-    -DUI_MODULE
-)
 
 # Q3 UI (Original Quake 3 Arena - hardcoded menus)
 # Using STATIC library to work around Retro68 linker crash with OBJECT libraries
@@ -281,9 +320,6 @@ endif()
 # Link Libraries
 # Note: Retro68/GCC expects libraries to be -lName (searching libName.a) or full path.
 
-set(MPW_LIB_DIR "${CMAKE_SOURCE_DIR}/tools/Retro68-src/InterfacesAndLibraries/Libraries/SharedLibraries")
-set(OGL_LIB_DIR "${CMAKE_SOURCE_DIR}/tools/Retro68-src/InterfacesAndLibraries/Libraries")
-
 # --whole-archive forces every .o in game_obj/cgame_obj into the link, so
 # game/cgame functions only reachable via VM_Call dispatch (rather than direct
 # link-time references) aren't dropped. q3ui_lib uses the same pattern; even
@@ -341,8 +377,10 @@ endif()
 # application. Rez writes host-independent containers, so neither retail data
 # nor host resource-fork support is needed:
 #   <name>.bin              MacBinary
-#   <name>.dsk              HFS disk image
 #   <name>.ad + %<name>.ad  AppleDouble pair (what package mode stages)
+# There is no <name>.dsk: Rez sizes that image as the forks plus 20 KB, rounded
+# up to 800 KB, and ignores hfs_write's errors, so an application just under a
+# multiple came out truncated. Nothing used it.
 # mac_app.py then sets the kHasBundle Finder flag Rez cannot express and checks
 # type/creator, the data fork and the cfrg/SIZE/BNDL/FREF/icon resources.
 # <name>.manifest.txt records the PEF's SHA-256 and the Retro68 toolchain that
@@ -404,23 +442,23 @@ function(quake3_add_classic_application target)
     # The SIZE minimum must hold the engine's fixed demand and this image
     # with headroom (issue #230).
     add_custom_command(
-        OUTPUT "${target}.bin" "${target}.dsk" "${target}.ad" "%${target}.ad"
+        OUTPUT "${target}.bin" "${target}.ad" "%${target}.ad"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/cmake/mac_partition.py" map
                 --root "${CMAKE_SOURCE_DIR}" --map "${target}.map"
         COMMAND "${RETRO68_REZ}" "${CMAKE_SOURCE_DIR}/code/mac/mac_resources.r"
                 -I "${QUAKE3_REZ_INCLUDE_DIR}" -I "${CMAKE_SOURCE_DIR}/code/mac"
                 -t APPL -c IDQ3 --data "${target}.pef"
-                -o "${target}.bin" --cc "${target}.dsk" --cc "%${target}.ad"
+                -o "${target}.bin" --cc "%${target}.ad"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/mac_app.py" finalize
                 --pef "${target}.pef"
-                "${target}.bin" "${target}.dsk" "%${target}.ad"
+                "${target}.bin" "%${target}.ad"
         DEPENDS "${target}.pef" ${QUAKE3_RESOURCE_SOURCES}
                 "${CMAKE_SOURCE_DIR}/mac_app.py" "${CMAKE_SOURCE_DIR}/cmake/mac_partition.py"
         COMMENT "Building Classic application ${target} (APPL/IDQ3)"
         VERBATIM)
     quake3_add_build_manifest(${target})
     add_custom_target(${target}_APPL ALL
-        DEPENDS "${target}.bin" "${target}.dsk" "${target}.ad" "%${target}.ad"
+        DEPENDS "${target}.bin" "${target}.ad" "%${target}.ad"
                 "${target}.manifest.txt")
 endfunction()
 

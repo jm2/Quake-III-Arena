@@ -295,6 +295,11 @@ static void SV_MapRestart_f( void ) {
 			isBot = qfalse;
 		}
 
+		// a client still loading has the restart's configstring changes
+		// (warmup ending, say) only marked: send them ahead of map_restart,
+		// as everyone in the world got them, so CG_MapRestart sees them
+		SV_UpdateConfigstrings( client );
+
 		// add the map_restart command
 		SV_AddServerCommand( client, "map_restart\n" );
 
@@ -308,9 +313,7 @@ static void SV_MapRestart_f( void ) {
 			continue;
 		}
 
-		client->state = CS_ACTIVE;
-
-		SV_ClientEnterWorld( client, &client->lastUsercmd );
+		SV_ClientMapRestarted( client );
 	}	
 
 	// run another frame to allow things to look at all the players
@@ -412,15 +415,21 @@ static void SV_Ban_f( void ) {
 		return;
 	}
 
+	// bans live on the authorize server
+	if ( !com_authServer->string[0] ) {
+		Com_Printf( "Banning needs an authorize server: +set com_authServer <host> at launch\n" );
+		return;
+	}
+
 	// look up the authorize server's IP
 	if ( !svs.authorizeAddress.ip[0] && svs.authorizeAddress.type != NA_BAD ) {
-		Com_Printf( "Resolving %s\n", AUTHORIZE_SERVER_NAME );
-		if ( !NET_StringToAdr( AUTHORIZE_SERVER_NAME, &svs.authorizeAddress ) ) {
+		Com_Printf( "Resolving %s\n", com_authServer->string );
+		if ( !NET_StringToAdr( com_authServer->string, &svs.authorizeAddress ) ) {
 			Com_Printf( "Couldn't resolve address\n" );
 			return;
 		}
 		svs.authorizeAddress.port = BigShort( PORT_AUTHORIZE );
-		Com_Printf( "%s resolved to %i.%i.%i.%i:%i\n", AUTHORIZE_SERVER_NAME,
+		Com_Printf( "%s resolved to %i.%i.%i.%i:%i\n", com_authServer->string,
 			svs.authorizeAddress.ip[0], svs.authorizeAddress.ip[1],
 			svs.authorizeAddress.ip[2], svs.authorizeAddress.ip[3],
 			BigShort( svs.authorizeAddress.port ) );
@@ -466,15 +475,21 @@ static void SV_BanNum_f( void ) {
 		return;
 	}
 
+	// bans live on the authorize server
+	if ( !com_authServer->string[0] ) {
+		Com_Printf( "Banning needs an authorize server: +set com_authServer <host> at launch\n" );
+		return;
+	}
+
 	// look up the authorize server's IP
 	if ( !svs.authorizeAddress.ip[0] && svs.authorizeAddress.type != NA_BAD ) {
-		Com_Printf( "Resolving %s\n", AUTHORIZE_SERVER_NAME );
-		if ( !NET_StringToAdr( AUTHORIZE_SERVER_NAME, &svs.authorizeAddress ) ) {
+		Com_Printf( "Resolving %s\n", com_authServer->string );
+		if ( !NET_StringToAdr( com_authServer->string, &svs.authorizeAddress ) ) {
 			Com_Printf( "Couldn't resolve address\n" );
 			return;
 		}
 		svs.authorizeAddress.port = BigShort( PORT_AUTHORIZE );
-		Com_Printf( "%s resolved to %i.%i.%i.%i:%i\n", AUTHORIZE_SERVER_NAME,
+		Com_Printf( "%s resolved to %i.%i.%i.%i:%i\n", com_authServer->string,
 			svs.authorizeAddress.ip[0], svs.authorizeAddress.ip[1],
 			svs.authorizeAddress.ip[2], svs.authorizeAddress.ip[3],
 			BigShort( svs.authorizeAddress.port ) );
@@ -607,7 +622,7 @@ static void SV_ConSay_f(void) {
 		return;
 	}
 
-	strcpy (text, "console: ");
+	Q_strncpyz( text, "console: ", sizeof( text ) );
 	p = Cmd_Args();
 
 	if ( *p == '"' ) {
@@ -615,7 +630,9 @@ static void SV_ConSay_f(void) {
 		p[strlen(p)-1] = 0;
 	}
 
-	strcat(text, p);
+	// Cmd_Args can return 1023 characters, more than fit after the prefix:
+	// strcat overran text by up to 9 bytes (ioquake3 bounds it the same way)
+	Q_strcat( text, sizeof( text ), p );
 
 	SV_SendServerCommand(NULL, "chat \"%s\n\"", text);
 }

@@ -192,30 +192,48 @@ static void Setup( void ) {
 }
 /** Retail download completion: one gamestate, the client enters the world; repeats stay single copies. */
 static void LegitimateFlow( qboolean mapChange ) {
-	client_t *cl = Connect( 1, 11 ); int before, gamestate;
+	client_t *cl = Connect( 1, 11 ); int before, gamestate, block, ack;
+	allowDownload.integer = 1; referencedPaks = DOWNLOAD_PAK;
 	InitialGamestate( cl ); Drain( cl );
-	before = cl->netchan.outgoingSequence;
-	Packet( cl, SERVER_ID, before - 1, "download maps.pk3", 1, qfalse );
-	Check( !strcmp( cl->downloadName, "maps.pk3" ), "download started" );
+	ack = cl->netchan.outgoingSequence - 1;
+	Packet( cl, SERVER_ID, ack, "download " DOWNLOAD_PAK ".pk3", 1, qfalse );
+	Check( !strcmp( cl->downloadName, DOWNLOAD_PAK ".pk3" ), "download started" );
 	if ( mapChange ) {
 		// SV_SpawnServer: the downloading client keeps its old serverId
 		sv.serverId = sv.restartedServerId = SERVER_ID + 1; cl->state = CS_CONNECTED;
 	}
-	Packet( cl, SERVER_ID, before - 1, "nextdl 0", 1, qfalse );
-	Check( !cl->downloadName[0] && cl->state != CS_ZOMBIE, "empty block acknowledged, download complete" );
-	Packet( cl, SERVER_ID, before - 1, "donedl", 1, qfalse );
+	// a block can only be acknowledged once the server has read it
+	Packet( cl, SERVER_ID, ack, "nextdl 0", 1, qfalse );
+	Check( cl->downloadClientBlock == 0 && cl->downloadName[0] && cl->state != CS_ZOMBIE,
+	       "an acknowledge ahead of the blocks read is ignored" );
+	// as CL_ParseDownload does: acknowledge each block, through the empty end-of-file block
+	for ( block = 0; cl->downloadName[0]; block++ ) {
+		Check( block <= DOWNLOAD_BYTES / MAX_DOWNLOAD_BLKSIZE, "download ends with its end-of-file block" );
+		SV_SendClientSnapshot( cl ); Drain( cl );
+		Packet( cl, SERVER_ID, ack, va( "nextdl %i", block ), 1, qfalse );
+		Check( cl->state != CS_ZOMBIE, "each block acknowledged in turn" );
+	}
+	Check( block == DOWNLOAD_BYTES / MAX_DOWNLOAD_BLKSIZE + 1 && !openFiles, "every block and the end of file acknowledged" );
+	before = cl->netchan.outgoingSequence;
+	Packet( cl, SERVER_ID, ack, "donedl", 1, qfalse );
 	Check( cl->state == CS_PRIMED && cl->gamestateMessageNum == before && cl->netchan.unsentFragments && !Queued( cl ),
 	       "donedl sends exactly one fragmented gamestate" );
 	Drain( cl ); gamestate = cl->netchan.outgoingSequence - 1;
 	Check( gamestate == before, "one message on the wire" );
 	Packet( cl, sv.serverId, gamestate, NULL, 0, qtrue );
 	Check( cl->state == CS_ACTIVE && begins == 1, "client enters the world after the new gamestate" );
-	// as on master an in-game donedl reloads the gamestate, but once per acknowledged gamestate
+	// an in-game donedl would run ClientBegin again (a free respawn that
+	// also loses a carried flag), so it is ignored, as in ioquake3
 	Packet( cl, sv.serverId, gamestate, "donedl", 3, qfalse );
-	Check( cl->state == CS_PRIMED && cl->gamestateMessageNum == gamestate + 1 && !Queued( cl ) && !queueAllocs,
-	       "repeated in-game donedl sends one gamestate" );
-	Drain( cl ); Packet( cl, sv.serverId, gamestate + 1, NULL, 0, qtrue );
-	Check( cl->state == CS_ACTIVE && begins == 2, "client enters the world again" );
+	Check( cl->state == CS_ACTIVE && cl->gamestateMessageNum == gamestate &&
+	       cl->netchan.outgoingSequence == gamestate + 1 && !cl->netchan.unsentFragments && !queueAllocs,
+	       "in-game donedl sends no gamestate" );
+	// nor does a forged older serverId get one through the dropped-gamestate resend
+	Packet( cl, SERVER_ID - 5, gamestate + 2, NULL, 0, qtrue );
+	Check( cl->state == CS_ACTIVE && cl->gamestateMessageNum == gamestate && !cl->netchan.unsentFragments,
+	       "forged old serverId resends no gamestate to an active client" );
+	Packet( cl, sv.serverId, gamestate, NULL, 0, qtrue );
+	Check( cl->state == CS_ACTIVE && begins == 1, "client stays in the world without a second ClientBegin" );
 	puts( mapChange ? "download across a map change sends one gamestate" : "download completion sends one gamestate" );
 }
 /** A packet full of donedl with an honest acknowledge yields one gamestate; the rest are ignored. */
@@ -275,21 +293,104 @@ static void ReconnectDuringDownload( void ) {
 	puts( "reconnect during a download releases its file handle and blocks" );
 }
 /** SV_MapRestart_f forces a downloading client active; its donedl must still bring the new gamestate. */
+/** SV_MapRestart_f's new serverId and its SV_ClientMapRestarted for every client >= CS_CONNECTED;
+    map_restart leaves restartedServerId unchanged. */
+static void MapRestart( int serverId ) {
+	int i;
+	client_t *cl;
+	sv.serverId = serverId;
+	for ( i = 0, cl = svs.clients; i < MAX_CLIENTS; i++, cl++ ) {
+		if ( cl->state >= CS_CONNECTED ) SV_ClientMapRestarted( cl );
+	}
+}
 static void MapRestartDuringDownload( void ) {
 	client_t *cl = Connect( 1, 11 ); int before, gamestate;
 	InitialGamestate( cl ); Drain( cl );
 	before = cl->netchan.outgoingSequence;
 	Packet( cl, SERVER_ID, before - 1, "download maps.pk3", 1, qfalse );
-	sv.serverId = SERVER_ID + 1;				// map_restart leaves restartedServerId unchanged
-	SV_ClientEnterWorld( cl, &cl->lastUsercmd );	// as SV_MapRestart_f does to every client >= CS_CONNECTED
+	// two map_restarts before the download ends (warmup ending, then a vote)
+	MapRestart( SERVER_ID + 1 );
+	MapRestart( SERVER_ID + 2 );
 	Packet( cl, SERVER_ID, before - 1, "nextdl 0", 1, qfalse );
 	Packet( cl, SERVER_ID, before - 1, "donedl", 1, qfalse );
 	Check( cl->state == CS_PRIMED && cl->gamestateMessageNum == before && cl->netchan.unsentFragments,
 	       "donedl after a map_restart during the download sends the gamestate" );
 	Drain( cl ); gamestate = cl->netchan.outgoingSequence - 1;
 	Packet( cl, sv.serverId, gamestate, NULL, 0, qtrue );
-	Check( cl->state == CS_ACTIVE && begins == 2 && !queueAllocs, "client enters the restarted map" );
+	Check( cl->state == CS_ACTIVE && begins == 3 && !queueAllocs, "client enters the restarted map" );	/* two restarts, then the gamestate */
+	Packet( cl, sv.serverId, gamestate, "donedl", 1, qfalse );
+	Check( cl->state == CS_ACTIVE && !cl->gamestateOwed && cl->gamestateMessageNum == gamestate &&
+	       !cl->netchan.unsentFragments, "once in the restarted map, donedl is ignored" );
 	puts( "download across a map_restart sends one gamestate" );
+}
+/** A client loading at a map_restart is owed a gamestate only until it catches up: once it sends the current
+    serverId, an in-game donedl or a forged old serverId gets nothing. */
+static void MapRestartWhileLoading( void ) {
+	client_t *cl = Connect( 1, 11 ); int gamestate;
+	InitialGamestate( cl ); Drain( cl ); gamestate = cl->netchan.outgoingSequence - 1;
+	MapRestart( SERVER_ID + 1 );
+	Check( cl->state == CS_ACTIVE && cl->gamestateOwed && begins == 1, "a loading client is made active and owed" );
+	Packet( cl, sv.serverId, gamestate, NULL, 0, qtrue );
+	Check( !cl->gamestateOwed, "the current serverId clears the debt" );
+	Packet( cl, sv.serverId, gamestate, "donedl", 1, qfalse );
+	Packet( cl, SERVER_ID - 5, gamestate + 2, NULL, 0, qtrue );
+	Check( cl->state == CS_ACTIVE && cl->gamestateMessageNum == gamestate && !cl->netchan.unsentFragments && begins == 1,
+	       "once caught up, neither donedl nor a forged serverId resends the gamestate" );
+	puts( "a client loading at a map_restart is owed a gamestate only until it catches up" );
+}
+/** A modified client that keeps its old serverId (a "nextdl" lets its packets past the stale-serverId check)
+    and plays in the restarted world is owed nothing once it sends usercmds: a later donedl gets no gamestate. */
+static void MapRestartStaleServerId( void ) {
+	client_t *cl = Connect( 1, 11 ); int gamestate;
+	InitialGamestate( cl ); Drain( cl ); gamestate = cl->netchan.outgoingSequence - 1;
+	Packet( cl, SERVER_ID, gamestate, "nextdl 0", 1, qfalse );	/* while loading: nothing to acknowledge */
+	MapRestart( SERVER_ID + 1 );
+	Check( cl->gamestateOwed && begins == 1, "a loading client is made active and owed" );
+	Packet( cl, SERVER_ID, gamestate, NULL, 0, qtrue );	/* plays on, old serverId */
+	Check( !cl->gamestateOwed, "a usercmd in the world clears the debt" );
+	Packet( cl, SERVER_ID, gamestate, "donedl", 1, qfalse );
+	Check( cl->state == CS_ACTIVE && cl->gamestateMessageNum == gamestate && !cl->netchan.unsentFragments && begins == 1,
+	       "donedl after playing with an old serverId resends no gamestate" );
+	puts( "a client playing on an old serverId after a map_restart is owed nothing" );
+}
+/** On a pure server, vdr clears the client's cp; an active client's usercmds then wait for the cp instead of
+    drawing a new gamestate, which would run ClientBegin again. */
+static void PureVidRestart( void ) {
+	static cvar_t pure = { .string = "1", .integer = 1 };
+	client_t *cl = Connect( 1, 11 ); int gamestate;
+	sv_pure = &pure;
+	InitialGamestate( cl ); Drain( cl ); gamestate = cl->netchan.outgoingSequence - 1;
+	cl->gotCP = qtrue; cl->pureAuthentic = 1;	/* as SV_VerifyPaks_f leaves an honest client */
+	Packet( cl, sv.serverId, gamestate, NULL, 0, qtrue );
+	Check( cl->state == CS_ACTIVE && begins == 1, "pure client enters the world" );
+	Packet( cl, sv.serverId, gamestate, "vdr", 1, qtrue );
+	Check( !cl->gotCP && cl->state == CS_ACTIVE && cl->gamestateMessageNum == gamestate && !cl->netchan.unsentFragments,
+	       "vdr without a cp resends no gamestate to an active client" );
+	Check( begins == 1, "no second ClientBegin" );
+	sv_pure = &zero;
+	puts( "vdr does not get an active client a new gamestate" );
+}
+/** Acknowledges for blocks the server has not read are ignored, so a packet of chained nextdl cannot move the
+    window ahead and make SV_WriteDownloadToClient read the rest of the file in one frame. */
+static void ChainedNextdl( void ) {
+	client_t *cl = Connect( 1, 11 ); int block, ack, f;
+	allowDownload.integer = 1; referencedPaks = DOWNLOAD_PAK;
+	InitialGamestate( cl ); Drain( cl ); ack = cl->netchan.outgoingSequence - 1;
+	Packet( cl, SERVER_ID, ack, "download " DOWNLOAD_PAK ".pk3", 1, qfalse );
+	SV_SendClientSnapshot( cl ); Drain( cl );
+	Check( cl->downloadCurrentBlock == MAX_DOWNLOAD_WINDOW, "the first snapshot reads one window" );
+	for ( block = 0; block < DOWNLOAD_BYTES / MAX_DOWNLOAD_BLKSIZE; block++ ) {
+		Packet( cl, SERVER_ID, ack, va( "nextdl %i", block ), 1, qfalse );
+	}
+	Check( cl->downloadClientBlock == MAX_DOWNLOAD_WINDOW && cl->state != CS_ZOMBIE,
+	       "acknowledges stop at the last block read" );
+	for ( f = 1; f < MAX_FILE_HANDLES && !fileOpen[f]; f++ ) {}
+	SV_SendClientSnapshot( cl );
+	Check( f < MAX_FILE_HANDLES && filePos[f] <= 2 * MAX_DOWNLOAD_WINDOW * MAX_DOWNLOAD_BLKSIZE,
+	       "the next snapshot reads one more window, not the rest of the file" );
+	Packet( cl, SERVER_ID, ack, "nextdl 0", 1, qfalse );
+	Check( cl->state == CS_ZOMBIE, "an acknowledge for a block already acknowledged still drops the client" );
+	puts( "acknowledges past the blocks read are ignored" );
 }
 /** Every slot filled up to the per-client cap cannot queue more than the server-wide budget. */
 static void ManyClients( void ) {
@@ -414,7 +515,8 @@ static void Shutdown( void ) {
 	Packet( cl, SERVER_ID, gamestate, NULL, 0, qtrue );
 	Check( cl->state == CS_ACTIVE, "active" );
 	SV_SendClientSnapshot( cl );
-	sv.serverId = sv.restartedServerId = SERVER_ID + 1;
+	// SV_SpawnServer: a new serverId, and every remote client back to CS_CONNECTED
+	sv.serverId = sv.restartedServerId = SERVER_ID + 1; cl->state = CS_CONNECTED;
 	Packet( cl, SERVER_ID, gamestate + 1, NULL, 0, qtrue );
 	Check( cl->state == CS_PRIMED && cl->netchan.unsentFragments, "map change resends the gamestate" );
 	SV_Shutdown( "test" );
@@ -464,7 +566,11 @@ int main( int argc, char **argv ) {
 	case 10: PinnedBudgetMapChange(); break;
 	case 11: PinnedBudgetDonedl(); break;
 	case 12: BudgetPlusFirstMessages(); break;
-	default: Check( 0, "usage: server-donedl-tests <0-12>" );
+	case 13: MapRestartWhileLoading(); break;
+	case 14: PureVidRestart(); break;
+	case 15: MapRestartStaleServerId(); break;
+	case 16: ChainedNextdl(); break;
+	default: Check( 0, "usage: server-donedl-tests <0-16>" );
 	}
 	return 0;
 }

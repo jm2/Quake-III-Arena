@@ -115,15 +115,22 @@ void SV_GetChallenge( netadr_t from ) {
 		return;
 	}
 
+	// with no authorize server there is nobody to wait for
+	if ( !com_authServer->string[0] ) {
+		challenge->pingTime = svs.time;
+		SV_ChallengeResponse( challenge );
+		return;
+	}
+
 	// look up the authorize server's IP
 	if ( !svs.authorizeAddress.ip[0] && svs.authorizeAddress.type != NA_BAD ) {
-		Com_Printf( "Resolving %s\n", AUTHORIZE_SERVER_NAME );
-		if ( !NET_StringToAdr( AUTHORIZE_SERVER_NAME, &svs.authorizeAddress ) ) {
+		Com_Printf( "Resolving %s\n", com_authServer->string );
+		if ( !NET_StringToAdr( com_authServer->string, &svs.authorizeAddress ) ) {
 			Com_Printf( "Couldn't resolve address\n" );
 			return;
 		}
 		svs.authorizeAddress.port = BigShort( PORT_AUTHORIZE );
-		Com_Printf( "%s resolved to %i.%i.%i.%i:%i\n", AUTHORIZE_SERVER_NAME,
+		Com_Printf( "%s resolved to %i.%i.%i.%i:%i\n", com_authServer->string,
 			svs.authorizeAddress.ip[0], svs.authorizeAddress.ip[1],
 			svs.authorizeAddress.ip[2], svs.authorizeAddress.ip[3],
 			BigShort( svs.authorizeAddress.port ) );
@@ -751,6 +758,9 @@ void SV_SendClientGameState( client_t *client ) {
 	// notice that it is from a different serverid and that the
 	// gamestate message was not just sent, forcing a retransmit
 	client->gamestateMessageNum = client->netchan.outgoingSequence;
+	client->gamestateOwed = qfalse;
+	// the gamestate holds every configstring as it is now
+	Com_Memset( client->csUpdated, 0, sizeof( client->csUpdated ) );
 
 	MSG_Init( &msg, msgBuffer, sizeof( msgBuffer ) );
 
@@ -839,8 +849,29 @@ void SV_ClientEnterWorld( client_t *client, usercmd_t *cmd ) {
 	client->nextSnapshotTime = svs.time;	// generate a snapshot immediately
 	client->lastUsercmd = *cmd;
 
+	// what changed while it was loading
+	SV_UpdateConfigstrings( client );
+
 	// call the game begin function
 	VM_Call( gvm, GAME_CLIENT_BEGIN, client - svs.clients );
+}
+
+/*
+==================
+SV_ClientMapRestarted
+
+How SV_MapRestart_f puts every client at CS_CONNECTED or above into the
+restarted world. A client still downloading or loading has not entered the
+world on a gamestate yet: its donedl, or a dropped gamestate, must still get
+it the new one (SV_DoneDownload_f). A second map_restart before it catches
+up must not take that back.
+==================
+*/
+void SV_ClientMapRestarted( client_t *client ) {
+	if ( client->state != CS_ACTIVE ) {
+		client->gamestateOwed = qtrue;
+	}
+	SV_ClientEnterWorld( client, &client->lastUsercmd );
 }
 
 /*
@@ -913,10 +944,16 @@ Downloads are finished
 ==================
 */
 void SV_DoneDownload_f( client_t *cl ) {
+	// An active client is in the world already. A new gamestate would make
+	// the game run ClientBegin for it again: a respawn at full health with
+	// no death, which also loses a carried flag for good. ioquake3 ignores
+	// it too. The exception is a client SV_MapRestart_f made active while
+	// it was still downloading, which waits for this gamestate.
+	if ( cl->state == CS_ACTIVE && !cl->gamestateOwed ) {
+		return;
+	}
 	// a client that has not acknowledged the last gamestate has one in
 	// flight already, so a repeated donedl must not queue another copy.
-	// CS_ACTIVE is no reason to ignore it: SV_MapRestart_f makes a client
-	// that is still downloading active, and it waits for this gamestate.
 	if ( cl->messageAcknowledge < cl->gamestateMessageNum ) {
 		return;
 	}
@@ -937,6 +974,16 @@ the same as cl->downloadClientBlock
 void SV_NextDownload_f( client_t *cl )
 {
 	int block = atoi( Cmd_Argv(1) );
+
+	// Only a block the server has read can have been received. Acknowledging
+	// further ahead, which a packet of chained nextdl commands could, pushed
+	// downloadClientBlock past downloadCurrentBlock: the stale block sizes
+	// accepted every ack, and SV_WriteDownloadToClient then read every block
+	// up to the new window, megabytes in one frame. Such an ack is ignored,
+	// as is any nextdl with no download.
+	if ( !*cl->downloadName || block >= cl->downloadCurrentBlock ) {
+		return;
+	}
 
 	if (block == cl->downloadClientBlock) {
 		Com_DPrintf( "clientDownload: %d : client acknowledge of block %d\n", (int)(cl - svs.clients), block );
@@ -1439,9 +1486,17 @@ void SV_UserinfoChanged( client_t *cl ) {
 	char	*val;
 	const char	*ip;
 	int		i;
+	int		j;
 
-	// name for C code
-	Q_strncpyz( cl->name, Info_ValueForKey (cl->userinfo, "name"), sizeof(cl->name) );
+	// name for C code, without control characters: it goes into status
+	// replies and console lines, where a line break would forge a new line
+	val = Info_ValueForKey( cl->userinfo, "name" );
+	for ( i = j = 0 ; val[i] && j < (int)sizeof( cl->name ) - 1 ; i++ ) {
+		if ( (unsigned char)val[i] >= ' ' && val[i] != 127 ) {
+			cl->name[j++] = val[i];
+		}
+	}
+	cl->name[j] = '\0';
 
 	// rate command
 
@@ -1586,10 +1641,11 @@ SV_UpdateUserinfo_f
 static void SV_UpdateUserinfo_f( client_t *cl ) {
 	const char *userinfo = Cmd_Argv(1);
 
-	// CVE-2017-11722: reject malformed info strings before they reach the
-	// engine's info parser. A client that smuggles unbalanced \\ pairs or
-	// embedded ; / " characters can trick later Info_ValueForKey lookups
-	// into reading attacker-chosen bytes.
+	// Local check, with no upstream fix or CVE behind it: reject malformed
+	// info strings before they reach the engine's info parser. A client
+	// that smuggles unbalanced \\ pairs or embedded ; / " characters can
+	// trick later Info_ValueForKey lookups into reading attacker-chosen
+	// bytes.
 	if ( !Info_Validate( userinfo ) ) {
 		return;
 	}
@@ -1810,6 +1866,13 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 		return;
 	}
 
+	// only a client that has loaded a gamestate makes usercmds (one that is
+	// downloading or lost its gamestate makes none), so one in the world
+	// sending them is owed nothing, whatever serverId it claims
+	if ( cl->state == CS_ACTIVE ) {
+		cl->gamestateOwed = qfalse;
+	}
+
 	if ( cmdCount > MAX_PACKET_USERCMDS ) {
 		Com_Printf( "cmdCount > MAX_PACKET_USERCMDS\n" );
 		return;
@@ -1837,13 +1900,13 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 	// catch the no-cp-yet situation before SV_ClientEnterWorld
 	// if CS_ACTIVE, then it's time to trigger a new gamestate emission
 	// if not, then we are getting remaining parasite usermove commands, which we should ignore
+	// Retail resent the gamestate here to a client in the world without a
+	// cp, but "vdr" (sent before the cp of every vid_restart) leaves one so
+	// too, and a new gamestate would run ClientBegin for it again
+	// (SV_DoneDownload_f). Its usercmds wait for the cp instead. A client
+	// map_restart made active before its cp sends the cp ahead of its first
+	// usercmd on the new serverId, which the netchan keeps resending.
 	if (sv_pure->integer != 0 && cl->pureAuthentic == 0 && !cl->gotCP) {
-		if (cl->state == CS_ACTIVE)
-		{
-			// we didn't get a cp yet, don't assume anything and just send the gamestate all over again
-			Com_DPrintf( "%s: didn't get cp command, resending gamestate\n", cl->name );
-			SV_SendClientGameState( cl );
-		}
 		return;
 	}			
 	
@@ -1935,6 +1998,13 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 		cl->reliableAcknowledge = cl->reliableSequence;
 		return;
 	}
+	// a packet on the current serverId comes from a client that has caught
+	// up with the map_restart, so it is owed no gamestate any more (a
+	// downloading client keeps its old serverId until it gets one)
+	if ( serverId == sv.serverId ) {
+		cl->gamestateOwed = qfalse;
+	}
+
 	// if this is a usercmd from a previous gamestate,
 	// ignore it or retransmit the current gamestate
 	// 
@@ -1954,8 +2024,11 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 			return;
 		}
 		// if we can tell that the client has dropped the last
-		// gamestate we sent them, resend it
-		if ( cl->messageAcknowledge > cl->gamestateMessageNum ) {
+		// gamestate we sent them, resend it. Not to a client in the world,
+		// for the reason SV_DoneDownload_f gives: a forged old serverId
+		// would otherwise respawn it (ioquake3 checks CS_ACTIVE here too).
+		if ( ( cl->state != CS_ACTIVE || cl->gamestateOwed ) &&
+			cl->messageAcknowledge > cl->gamestateMessageNum ) {
 			Com_DPrintf( "%s : dropped gamestate, resending\n", cl->name );
 			SV_SendClientGameState( cl );
 		}

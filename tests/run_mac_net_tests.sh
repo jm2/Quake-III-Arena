@@ -43,8 +43,12 @@ Q3_TEST_EXTRACT_SPAN '^(static[[:space:]]+pascal[[:space:]]+void[[:space:]]+NET_
     '^void[[:space:]]+Sys_ShutdownNetworking[[:space:]]*[(]' "$Q3_TEST_NET" "$Q3_TEST_DIR/mac_net_init_extracted.c"
 Q3_TEST_EXTRACT_SPAN '^(static[[:space:]]+qboolean[[:space:]]+NET_StringToHost|qboolean[[:space:]]+Sys_StringToAdr)[[:space:]]*[(]' \
     '^qboolean[[:space:]]+Sys_StringToAdr[[:space:]]*[(]' "$Q3_TEST_NET" "$Q3_TEST_DIR/mac_net_resolve_extracted.c"
+Q3_TEST_EXTRACT_SPAN '^#define[[:space:]]+DROPPED_PACKET_REPORT_MSEC' \
+    '^static[[:space:]]+void[[:space:]]+Sys_ReportDroppedPacket' "$Q3_TEST_NET" "$Q3_TEST_DIR/mac_net_extracted.c"
 Q3_TEST_EXTRACT '^qboolean[[:space:]]+Sys_GetPacket[[:space:]]*[(]' \
     "$Q3_TEST_NET" "$Q3_TEST_DIR/mac_net_extracted.c"
+Q3_TEST_EXTRACT '^void[[:space:]]+Sys_ShowIP[[:space:]]*[(]' \
+    "$Q3_TEST_NET" "$Q3_TEST_DIR/mac_net_showip_extracted.c"
 Q3_TEST_EXTRACT '^void[[:space:]]+NET_Sleep[[:space:]]*[(]' \
     "$Q3_TEST_NET" "$Q3_TEST_DIR/mac_net_sleep_extracted.c"
 Q3_TEST_EXTRACT '^int[[:space:]]+Com_EventLoop[[:space:]]*[(]' \
@@ -58,14 +62,14 @@ Q3_TEST_EXTRACT '^int[[:space:]]+Com_EventLoop[[:space:]]*[(]' \
 
 # One process per case: AddressSanitizer stops at the first overflow.
 for Q3_TEST_CASE in host-normal host-255 host-256 host-1023 \
-        packet-normal packet-split packet-full packet-drain-error event-oversize \
+        packet-normal packet-split packet-full packet-drain-error packet-dropped-reports event-oversize \
         init-default init-cvars init-port-busy init-port-reassigned init-port-exhausted \
         init-noudp init-fail-ot init-fail-config init-fail-open init-fail-nonblocking \
         init-fail-resolver-open init-fail-resolver-bind init-fail-net-ip \
         init-fail-notifier init-fail-resolver-notifier init-fail-resolver-async \
         host-dotted host-disabled resolve-async resolve-error resolve-ot-timeout \
         resolve-timeout resolve-cancel \
-        sleep-timeout sleep-packet sleep-queued sleep-event sleep-client; do
+        showip sleep-timeout sleep-packet sleep-queued sleep-event sleep-client; do
     ASAN_OPTIONS=detect_leaks=${Q3_TEST_DETECT_LEAKS:-1}:halt_on_error=1 \
     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
         "$Q3_TEST_DIR/mac_net" "$Q3_TEST_CASE"

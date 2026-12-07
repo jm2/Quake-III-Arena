@@ -756,6 +756,25 @@ void R_FixSharedVertexLodError( void ) {
 
 /*
 ===============
+R_StitchLodError
+
+The LOD error R_StitchPatches' reversed loops give the point they insert:
+errors[index], where index is k + 1. On their first pass k is the last
+point, and retail read one float past the array: usually the zone's trash
+tester, ZONEID, which as a float is a denormal that counts as no error, or
+stale bytes when the zone left a small fragment unsplit. That read is 0
+here; every read inside the array is unchanged.
+===============
+*/
+static float R_StitchLodError( const float *errors, int count, int index ) {
+	if ( index >= count ) {
+		return 0.0f;
+	}
+	return errors[index];
+}
+
+/*
+===============
 R_StitchPatches
 ===============
 */
@@ -1007,7 +1026,7 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 					if (m) row = grid2->height-1;
 					else row = 0;
 					grid2 = R_GridInsertColumn( grid2, l+1, row,
-										grid1->verts[k - 1 + offset1].xyz, grid1->widthLodError[k+1]);
+										grid1->verts[k - 1 + offset1].xyz, R_StitchLodError( grid1->widthLodError, grid1->width, k + 1 ));
 					grid2->lodStitched = qfalse;
 					s_worldData.surfaces[grid2num].data = (void *) grid2;
 					return qtrue;
@@ -1051,7 +1070,7 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 					if (m) column = grid2->width-1;
 					else column = 0;
 					grid2 = R_GridInsertRow( grid2, l+1, column,
-										grid1->verts[k - 1 + offset1].xyz, grid1->widthLodError[k+1]);
+										grid1->verts[k - 1 + offset1].xyz, R_StitchLodError( grid1->widthLodError, grid1->width, k + 1 ));
 					if (!grid2)
 						break;
 					grid2->lodStitched = qfalse;
@@ -1106,7 +1125,7 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 					if (m) row = grid2->height-1;
 					else row = 0;
 					grid2 = R_GridInsertColumn( grid2, l+1, row,
-										grid1->verts[grid1->width * (k - 1) + offset1].xyz, grid1->heightLodError[k+1]);
+										grid1->verts[grid1->width * (k - 1) + offset1].xyz, R_StitchLodError( grid1->heightLodError, grid1->height, k + 1 ));
 					grid2->lodStitched = qfalse;
 					s_worldData.surfaces[grid2num].data = (void *) grid2;
 					return qtrue;
@@ -1150,7 +1169,7 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 					if (m) column = grid2->width-1;
 					else column = 0;
 					grid2 = R_GridInsertRow( grid2, l+1, column,
-										grid1->verts[grid1->width * (k - 1) + offset1].xyz, grid1->heightLodError[k+1]);
+										grid1->verts[grid1->width * (k - 1) + offset1].xyz, R_StitchLodError( grid1->heightLodError, grid1->height, k + 1 ));
 					grid2->lodStitched = qfalse;
 					s_worldData.surfaces[grid2num].data = (void *) grid2;
 					return qtrue;
@@ -1257,7 +1276,7 @@ void R_MovePatchSurfacesToHunk(void) {
 		Com_Memcpy( hunkgrid->widthLodError, grid->widthLodError, grid->width * 4 );
 
 		hunkgrid->heightLodError = ri.Hunk_Alloc( grid->height * 4, h_low );
-		Com_Memcpy( grid->heightLodError, grid->heightLodError, grid->height * 4 );
+		Com_Memcpy( hunkgrid->heightLodError, grid->heightLodError, grid->height * 4 );
 
 		R_FreeSurfaceGridMesh( grid );
 
@@ -1865,7 +1884,8 @@ static qboolean R_BSPFiniteVector(const float *values,int count) {
 	return qtrue;
 }
 
-static const char *R_ValidateBSPGeometry(const void *buffer,const dheader_t *header) {
+/* One patch workspace, allocated at the first drawn patch, serves the whole map. */
+static const char *R_ValidateBSPGeometryWith(patchGridWorkspace_t **workspace,const void *buffer,const dheader_t *header) {
 	const byte *base=buffer,*record,*vertex,*shader;
 	unsigned int i,j,k,count,type,vertices,indexes,width,height,first;
 	drawVert_t points[MAX_PATCH_SIZE*MAX_PATCH_SIZE];
@@ -1893,7 +1913,8 @@ static const char *R_ValidateBSPGeometry(const void *buffer,const dheader_t *hea
 				for(k=0;k<2;k++) { points[j].st[k]=BSP_GeometryFloat(vertex+offsetof(drawVert_t,st)+k*4);points[j].lightmap[k]=BSP_GeometryFloat(vertex+offsetof(drawVert_t,lightmap)+k*4); }
 				memcpy(points[j].color,vertex+offsetof(drawVert_t,color),sizeof(points[j].color));
 			}
-			error=R_ValidatePatchGrid(width,height,points);if(error) return error;
+			if(!*workspace) { *workspace=R_AllocPatchGridWorkspace();if(!*workspace) return "renderer patch preflight workspace allocation failed"; }
+			error=R_ValidatePatchGridWorkspace(*workspace,width,height,points);if(error) return error;
 			for(j=0;j<2;j++)for(k=0;k<3;k++)bounds[j][k]=BSP_GeometryFloat(record+offsetof(dsurface_t,lightmapVecs)+(j*3+k)*4);
 			VectorAdd(bounds[0],bounds[1],origin);VectorScale(origin,0.5f,origin);VectorSubtract(bounds[0],origin,delta);radius=VectorLength(delta);
 			if(!R_BSPFiniteVector(origin,3) || !R_BSPFiniteVector(&radius,1)) return "nonfinite renderer patch LOD bounds";
@@ -1911,6 +1932,13 @@ static const char *R_ValidateBSPGeometry(const void *buffer,const dheader_t *hea
 		}
 	}
 	return NULL;
+}
+
+static const char *R_ValidateBSPGeometry(const void *buffer,const dheader_t *header) {
+	patchGridWorkspace_t *workspace=NULL;
+	const char *error=R_ValidateBSPGeometryWith(&workspace,buffer,header);
+	if(workspace) R_FreePatchGridWorkspace(workspace);
+	return error;
 }
 
 void RE_LoadWorldMap( const char *name ) {

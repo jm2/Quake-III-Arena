@@ -58,7 +58,8 @@ jobs:
           python -m py_compile \
             create_appledouble.py \
             generate_icon_r.py \
-            macbinary_encode.py
+            macbinary_encode.py \
+            ndif_image.py
 
       - name: Check prioritized issue ledger
         run: python -m unittest tests.test_review_ledger tests.test_renderer_build_manifests -v
@@ -79,6 +80,12 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ matrix.python }}
+
+      # The install image reproducibility test (issue #405) needs genisoimage.
+      - name: Install genisoimage
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends genisoimage
 
       - name: Run packaging utility regressions
         run: python -m unittest tests.test_packaging_tools -v
@@ -131,11 +138,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install the PowerPC cross compilers and qemu-user
+        # This takes under a minute, but downloads from the Azure mirror stall.
+        # Retrying that mirror stalls again, and apt's default timeouts move on
+        # to the next one too slowly. So give up on a connection sooner, and
+        # after a failed try leave the Azure mirror out.
+        timeout-minutes: 10
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            gcc-powerpc-linux-gnu g++-powerpc-linux-gnu libc6-dev-powerpc-cross \
-            qemu-user-static
+          packages="gcc-powerpc-linux-gnu g++-powerpc-linux-gnu libc6-dev-powerpc-cross qemu-user-static"
+          apt_opts="-o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=1"
+          cat /etc/apt/apt-mirrors.txt || true
+          installed=
+          for try in 1 2 3; do
+            if sudo timeout -k 10 180 bash -ec "
+              dpkg --configure -a
+              apt-get $apt_opts update -q
+              apt-get $apt_opts install -y -q --no-install-recommends $packages
+            "; then
+              installed=1
+              break
+            fi
+            echo "::warning::Package install try $try of 3 failed or timed out"
+            sudo sed -i '/azure\.archive/d' /etc/apt/apt-mirrors.txt || true
+            sleep 5
+          done
+          test -n "$installed"
           if [ ! -e /proc/sys/fs/binfmt_misc/qemu-ppc ]; then
             sudo systemctl restart systemd-binfmt
           fi

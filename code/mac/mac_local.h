@@ -339,7 +339,9 @@ extern macGlInfo sys_gl;
 // mac_event.c
 extern	int	vkeyToQuakeKey[256];
 void Sys_SendKeyEvents (void);
+void Sys_InitAppleEvents( void );
 qboolean Sys_WaitEvent( long sleepTicks, qboolean *cancel );
+void Sys_ComeToFront( void );
 
 // mac_net.c
 void Sys_InitNetworking( void );
@@ -362,6 +364,11 @@ void SNDDMA_Shutdown( void );
 
 // mac_glimp.c
 extern glconfig_t glConfig;
+void GLimp_ReleaseDisplay( void );
+
+// mac_crash.c
+void Sys_InstallCrashHandler( void );
+void Sys_RemoveCrashHandler( void );
 
 // mac_console.c
 
@@ -372,7 +379,12 @@ void	Sys_Print( const char *text );
 char	*Sys_ConsoleInput( void );
 qboolean Sys_ConsoleEvent( EventRecord *event );
 
+// mac_consolehooks.cc
+void	Sys_ConsoleDraw( WindowPtr window );
+
 void Debug_Breadcrumb( int color );
+
+#include "mac_bootlog.h"
 
 void Sys_LogPrintf( const char *fmt, ... ) Q_PRINTF_FORMAT( 1, 2 );
 void Sys_LogRecord( const char *text );

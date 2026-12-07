@@ -1,5 +1,6 @@
 import binascii
 import contextlib
+import filecmp
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -10,14 +11,18 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
+import zipfile
 import zlib
 
 import create_appledouble
 import generate_icon_r
 import mac_app
 import macbinary_encode
+import ndif_image
+import pak_identity
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -697,6 +702,735 @@ class ClassicApplicationTests(unittest.TestCase):
                 status, _, stderr = run_mac_app(*argv)
                 self.assertEqual(status, 1)
                 self.assertIn("No such file", stderr)
+
+
+# The 'bcem' resource Disk Copy 6.3.3 wrote for its own 2.5 MB read/write
+# image named "Untitled", read back from the file it made under ClassicMac.
+DISK_COPY_BCEM_2_5_MB = bytes.fromhex(
+    "000a000008556e7469746c6564" + "00" * 55 + "00001400" + "00" * 52
+    + "00000002" "00000002" "00000000" "00280000" "001400ff" "00280000"
+    "00000000")
+
+
+class NdifImageTests(unittest.TestCase):
+    """Images Disk Copy 6.3.3 mounts without Toast."""
+
+    def write_volume(self, sectors):
+        temp_path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        volume = temp_path / "Quake3_Install.img"
+        volume.write_bytes(bytes(range(256)) * (2 * sectors))
+        return volume, temp_path / "Quake3_Install.img.bin"
+
+    def test_one_chunk_matches_disk_copys_own_image(self):
+        self.assertEqual(len(DISK_COPY_BCEM_2_5_MB), 152)
+        self.assertEqual(ndif_image.bcem("Untitled", 5120, None),
+                         DISK_COPY_BCEM_2_5_MB)
+
+    def test_chunks_cover_the_volume_in_order(self):
+        sectors = 2 * ndif_image.CHUNK_SECTORS + 5
+        resource = ndif_image.bcem("Quake 3 Arena", sectors)
+
+        self.assertEqual(struct.unpack_from(">I", resource, 0x44)[0], sectors)
+        count = struct.unpack_from(">I", resource, 0x7C)[0]
+        self.assertEqual(count, 4)
+        self.assertEqual(len(resource), 0x80 + 12 * count)
+        expected_first = 0
+        for index in range(count):
+            entry = resource[0x80 + 12 * index:0x80 + 12 * (index + 1)]
+            first = int.from_bytes(entry[:3], "big")
+            kind = entry[3]
+            offset, length = struct.unpack(">II", entry[4:])
+            self.assertEqual(first, expected_first)
+            self.assertEqual(offset, first * 512)
+            if index == count - 1:
+                self.assertEqual((kind, length), (0xFF, 0))
+                self.assertEqual(first, sectors)
+            else:
+                self.assertEqual(kind, 2)
+                expected_first += length // 512
+        self.assertEqual(expected_first, sectors)
+
+    def test_image_keeps_the_volume_and_is_typed_for_disk_copy(self):
+        volume, output = self.write_volume(ndif_image.CHUNK_SECTORS + 1)
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ndif_image.main(
+                [str(volume), str(output), "Quake 3 Arena"]), 0)
+
+        image = mac_app.read_macbinary(str(output))
+        self.assertEqual(image.name, "Quake3_Install.img")
+        self.assertEqual((image.file_type, image.creator), (b"dimg", b"ddsk"))
+        self.assertEqual(image.data, volume.read_bytes())
+        resources = mac_app.parse_resource_fork(image.resource_fork)
+        self.assertEqual(sorted(resources), ["STR ", "bcem"])
+        name, body = resources["bcem"][128]
+        self.assertEqual(name, "Quake 3 Arena")
+        self.assertEqual(body, ndif_image.bcem(
+            "Quake 3 Arena", ndif_image.CHUNK_SECTORS + 1))
+        self.assertEqual(resources["STR "][-16396], (None, b"\x09Disk Copy"))
+
+    def test_refuses_what_disk_copy_could_not_describe(self):
+        volume, output = self.write_volume(1)
+        cases = {
+            "not whole sectors": (lambda: volume.write_bytes(b"x" * 513),
+                                  "Quake 3 Arena", "whole number"),
+            "empty": (lambda: volume.write_bytes(b""), "Quake 3 Arena",
+                      "whole number"),
+            "long name": (lambda: volume.write_bytes(bytes(512)), "x" * 28,
+                          "1 to 27 bytes"),
+            "colon": (lambda: volume.write_bytes(bytes(512)), "a:b", "':'"),
+        }
+        for label, (prepare, name, message) in cases.items():
+            with self.subTest(label):
+                prepare()
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    status = ndif_image.main([str(volume), str(output), name])
+                self.assertEqual(status, 1)
+                self.assertIn(message, stderr.getvalue())
+                self.assertFalse(output.exists())
+        # the end marker's offset, sectors * 512, must fit in 32 bits
+        ndif_image.bcem("Quake 3 Arena", (1 << 23) - 1)
+        with self.assertRaisesRegex(ValueError, "4 GiB"):
+            ndif_image.bcem("Quake 3 Arena", 1 << 23)
+
+    def test_failed_encode_leaves_no_image(self):
+        volume, output = self.write_volume(4)
+        output.write_bytes(b"previous image")
+
+        def half_written(source, destination, *args):
+            Path(destination).write_bytes(b"truncated")
+            raise OSError(28, "No space left on device")
+
+        with mock.patch.object(macbinary_encode, "encode_macbinary", half_written):
+            with self.assertRaises(OSError):
+                ndif_image.write_image(str(volume), str(output), "Quake 3 Arena")
+
+        self.assertEqual(output.read_bytes(), b"previous image")
+        self.assertEqual(sorted(p.name for p in output.parent.iterdir()),
+                         sorted([output.name, volume.name]))
+
+    def test_resource_fork_layout_is_exact(self):
+        fork = ndif_image.ndif_resource_fork("Quake 3 Arena", 2960)
+        data_offset, map_offset, data_length, map_length = struct.unpack_from(
+            ">IIII", fork, 0)
+        self.assertEqual(data_offset, 256)
+        self.assertEqual(map_offset, data_offset + data_length)
+        self.assertEqual(len(fork), map_offset + map_length)
+        # the map starts with a copy of the header
+        self.assertEqual(fork[map_offset:map_offset + 16], fork[:16])
+        type_list, name_list = struct.unpack_from(">HH", fork, map_offset + 24)
+        self.assertEqual(type_list, 28)
+        names = fork[map_offset + name_list:]
+        self.assertEqual(names, bytes([13]) + b"Quake 3 Arena")
+
+    def test_package_mode_writes_the_ndif_image(self):
+        root = Path(__file__).resolve().parent.parent
+        shell = (root / "build_mac.sh").read_text()
+        powershell = (root / "build_mac.ps1").read_text()
+        self.assertIn('python3 ndif_image.py "$IMAGE_NAME" "$BIN_NAME" "Quake 3 Arena"',
+                      shell)
+        self.assertIn('python ndif_image.py $ImageName $BinName "Quake 3 Arena"',
+                      powershell)
+        for label, script in (("build_mac.sh", shell), ("build_mac.ps1", powershell)):
+            with self.subTest(label):
+                self.assertNotIn('"iso " "dCpy"', script)
+                self.assertNotIn(".dsk", script)
+        # an earlier run's outputs go before anything can fail: ahead of the
+        # data search, which is the first step that can stop the run
+        shell_cleanup = shell.index('"$RELEASE_ROOT/Quake3_Install.img.bin"')
+        self.assertLess(shell_cleanup, shell.index("PAK0_PATH=$(find"))
+        self.assertLess(
+            shell.index('rm -f "$RELEASE_ROOT/$app.bin" "$RELEASE_ROOT/$app.manifest.txt"'),
+            shell.index("PAK0_PATH=$(find"))
+        powershell_cleanup = powershell.index('foreach ($Stale in "Quake3_Install.img.bin"')
+        self.assertLess(powershell_cleanup, powershell.index("Checking for assets"))
+        self.assertIn('"Quake3_TeamArena.bin", "Quake3_TeamArena.manifest.txt"',
+                      powershell[powershell_cleanup:powershell_cleanup + 400])
+
+
+    def test_update_paks_are_pinned_and_copied_as_plain_files(self):
+        # The point release zip goes into the image people install from, so a
+        # changed download must stop the run, and a symlink inside it must not
+        # carry a builder's own file into the image.
+        root = Path(__file__).resolve().parent.parent
+        shell = (root / "build_mac.sh").read_text()
+        powershell = (root / "build_mac.ps1").read_text()
+        pin = "95a811825a43260b2c52af97ef6f2c26fcc16d0032b3a132d6c4b20457a10ced"
+        self.assertIn(f'PR_SHA256="{pin}"', shell)
+        self.assertIn(f'$PrSha256 = "{pin}"', powershell)
+        self.assertLess(shell.index('"$PR_ACTUAL" != "$PR_SHA256"'),
+                        shell.index('unzip -q -o "$TEMP_DIR/$PR_FILE"'))
+        self.assertLess(powershell.index("$PrActual -ne $PrSha256"),
+                        powershell.index("Expand-Archive -Path $PrFile"))
+        for game in ("baseq3", "missionpack"):
+            self.assertIn(f'find "$TEMP_DIR/pr_extract" -type f -path "*/{game}/pak*.pk3"',
+                          shell)
+            self.assertIn(f'-Recurse -File -Filter "pak*.pk3" | Where-Object '
+                          f'{{ $_.Directory.Name -eq "{game}" }}', powershell)
+        self.assertNotIn("-print -quit", shell)
+        self.assertNotIn('$_.FullName -match "baseq3"', powershell)
+
+    def test_package_refuses_more_than_one_retail_pak0(self):
+        shell = (REPO / "build_mac.sh").read_text(encoding="utf-8")
+        start = shell.index("    find_retail_pak0() {")
+        function = shell[start:shell.index("\n    }\n", start) + 7]
+        with tempfile.TemporaryDirectory() as scratch:
+            tree = Path(scratch)
+            for path in ("data/baseq3/pak0.pk3", "release_mac/x/baseq3/pak0.pk3"):
+                (tree / path).parent.mkdir(parents=True)
+                (tree / path).write_bytes(b"")
+            (tree / "link/missionpack").mkdir(parents=True)
+            os.symlink(tree / "data/baseq3/pak0.pk3", tree / "link/missionpack/pak0.pk3")
+            probe = function + 'P=$(find_retail_pak0 baseq3) || exit 1; echo "[$P]"\n' \
+                'M=$(find_retail_pak0 missionpack) || exit 1; echo "[$M]"\n'
+            # DATA_ROOT is build_mac.sh's --data, "." by default
+            run = lambda root=".": subprocess.run(
+                ["bash", "-c", f"set -euo pipefail\nDATA_ROOT={root}\n" + probe],
+                cwd=tree, capture_output=True, text=True)
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "[./data/baseq3/pak0.pk3]\n[]\n")
+            (tree / "other dir/baseq3").mkdir(parents=True)
+            (tree / "other dir/baseq3/pak0.pk3").write_bytes(b"")
+            result = run()
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("more than one baseq3/pak0.pk3", result.stderr)
+            self.assertIn("./other dir/baseq3/pak0.pk3", result.stderr)
+            # --data narrows the search to one of them
+            result = run("data")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "[data/baseq3/pak0.pk3]\n[]\n")
+
+
+class PakIdentityTests(unittest.TestCase):
+    """pak_identity.py: the engine's pk3 checksum and id's retail table (#22)."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def make_pak(self, path, entries):
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, data in entries:
+                archive.writestr(name, data)
+        return path
+
+    def test_md4_matches_rfc_1320(self):
+        for message, digest in ((b"", "31d6cfe0d16ae931b73c59d7e0c089c0"),
+                                (b"a", "bde52cb31de33e46245e05fbdbd6fb24"),
+                                (b"abc", "a448017aaf21d8525fc10ae87aa6729d"),
+                                (b"message digest", "d9130a8164549fe818874806e1c7014b"),
+                                (b"1234567890" * 8, "e33b4ddc9c38f2199c3e7b164fcc0536")):
+            self.assertEqual(pak_identity._md4(message).hex(), digest)
+
+    def test_block_checksum_matches_the_engine(self):
+        compiler = shutil.which(os.environ.get("CC", "cc"))
+        if not compiler:
+            self.skipTest("no C compiler")
+        inputs = [b"", struct.pack("<3I", 0x12345678, 0xDEADBEEF, 7),
+                  bytes(range(256)) * 3, struct.pack("<20I", *range(20))]
+        with tempfile.TemporaryDirectory() as scratch:
+            harness = Path(scratch, "checksum.c")
+            harness.write_text(
+                "#include <stdio.h>\n#include <string.h>\n"
+                "unsigned Com_BlockChecksum( void *buffer, int length );\n"
+                "void Com_Memcpy( void *d, const void *s, const size_t n ) { memcpy( d, s, n ); }\n"
+                "void Com_Memset( void *d, const int c, const size_t n ) { memset( d, c, n ); }\n"
+                "int main( void ) { static unsigned char b[4096]; size_t n;\n"
+                "  while ( ( n = fread( b, 1, 4, stdin ) ) == 4 ) { unsigned len = b[0] | b[1] << 8 | b[2] << 16 | (unsigned)b[3] << 24;\n"
+                "    if ( fread( b, 1, len, stdin ) != len ) return 1; printf( \"%u\\n\", Com_BlockChecksum( b, (int)len ) ); }\n"
+                "  return 0; }\n")
+            binary = Path(scratch, "checksum")
+            subprocess.run([compiler, "-std=gnu99", str(harness),
+                            str(self.ROOT / "code/qcommon/md4.c"), "-o", str(binary)],
+                           check=True, env=dict(os.environ, TMPDIR=scratch))
+            stream = b"".join(struct.pack("<I", len(data)) + data for data in inputs)
+            output = subprocess.run([str(binary)], input=stream, check=True,
+                                    capture_output=True).stdout.decode().split()
+        self.assertEqual([int(value) for value in output],
+                         [pak_identity.block_checksum(data) for data in inputs])
+
+    def test_stock_table_is_the_engines(self):
+        source = (self.ROOT / "code/qcommon/files.c").read_text(encoding="latin-1")
+        body = source[source.index("const char *FS_IdPakGame("):]
+        base = re.search(r"basePaks\[\] = \{(.*?)\};", body, re.S).group(1)
+        mission = re.search(r"missionPaks\[\] = \{(.*?)\};", body, re.S).group(1)
+        self.assertEqual(pak_identity.STOCK_PAKS["baseq3"],
+                         tuple(int(v) for v in re.findall(r"(\d+)u", base)))
+        self.assertEqual(pak_identity.STOCK_PAKS["missionpack"],
+                         tuple(int(v) for v in re.findall(r"(\d+)u", mission)))
+
+    def test_pak_checksum_is_over_non_empty_entry_crcs_in_order(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            pak = self.make_pak(Path(scratch, "pak0.pk3"), [
+                ("maps/", b""), ("b.txt", b"second"), ("empty.cfg", b""), ("a.txt", b"first")])
+            crcs = [zlib.crc32(b"second"), zlib.crc32(b"first")]
+            self.assertEqual(pak_identity.pak_checksum(pak),
+                             pak_identity.block_checksum(struct.pack("<2I", *crcs)))
+
+    def check_verify(self, files, stock, want_problems):
+        with tempfile.TemporaryDirectory() as scratch:
+            for name, entries in files:
+                if entries is None:
+                    Path(scratch, name).write_bytes(b"not a zip")
+                else:
+                    self.make_pak(Path(scratch, name), entries)
+            with mock.patch.dict(pak_identity.STOCK_PAKS, {"baseq3": stock}):
+                problems = pak_identity.verify("baseq3", scratch)
+        self.assertEqual(len(problems), len(want_problems), problems)
+        for problem, want in zip(problems, want_problems):
+            self.assertIn(want, problem)
+
+    def stock_for(self, *contents):
+        with tempfile.TemporaryDirectory() as scratch:
+            return tuple(pak_identity.pak_checksum(self.make_pak(Path(scratch, f"p{i}.pk3"), [("f", data)]))
+                         for i, data in enumerate(contents))
+
+    def test_verify_accepts_exactly_the_stock_paks(self):
+        stock = self.stock_for(b"zero", b"one")
+        self.check_verify([("pak0.pk3", [("f", b"zero")]), ("PAK1.PK3", [("f", b"one")])], stock, [])
+
+    def test_verify_refuses_a_wrong_missing_extra_or_broken_pak(self):
+        stock = self.stock_for(b"zero", b"one", b"two")
+        self.check_verify([("pak0.pk3", [("f", b"zero")]),
+                           ("pak1.pk3", [("f", b"edited")]),
+                           ("pak9.pk3", [("f", b"mod")]),
+                           ("pak2.pk3", None)],
+                          stock, ["pak1.pk3: checksum", "pak2.pk3: not a readable pk3",
+                                  "pak9.pk3: not one of id's baseq3 paks"])
+        self.check_verify([("pak0.pk3", [("f", b"zero")])], stock,
+                          ["pak1.pk3: missing", "pak2.pk3: missing"])
+
+    def test_verify_refuses_paks_whose_names_differ_only_in_case(self):
+        stock = self.stock_for(b"zero", b"one")
+        # PAK1.PK3 sorts first, so it is the one checked (and refused for its
+        # checksum); pak1.pk3 is refused for the clash
+        self.check_verify([("pak0.pk3", [("f", b"zero")]), ("pak1.pk3", [("f", b"one")]),
+                           ("PAK1.PK3", [("f", b"edited")])],
+                          stock, ["pak1.pk3: another pak has the same name in a different case",
+                                  "PAK1.PK3: checksum"])
+        # the clash alone is refused too, even when both copies are good
+        self.check_verify([("pak0.pk3", [("f", b"zero")]), ("pak1.pk3", [("f", b"one")]),
+                           ("PAK1.PK3", [("f", b"one")])],
+                          stock, ["pak1.pk3: another pak has the same name in a different case"])
+
+    def test_verify_ignores_files_that_are_not_paks(self):
+        stock = self.stock_for(b"zero")
+        self.check_verify([("pak0.pk3", [("f", b"zero")]), ("q3config.cfg", [("x", b"y")]),
+                           ("zz-mod.pk3", [("x", b"y")])], stock, [])
+
+    def test_command_line(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            self.make_pak(Path(scratch, "pak0.pk3"), [("f", b"zero")])
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(pak_identity.main(["verify", "baseq3", scratch]), 1)
+            self.assertIn("checksum", errors.getvalue())
+            self.assertIn("pak8.pk3: missing", errors.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(pak_identity.main(["verify", "demoq3", scratch]), 1)
+                self.assertEqual(pak_identity.main([]), 2)
+
+
+def stamp_macbinary_dates(path, mac_time):
+    """Store mac_time where Rez stores the time it ran."""
+    header = bytearray(path.read_bytes())
+    struct.pack_into(">II", header, 91, mac_time, mac_time)
+    struct.pack_into(">H", header, 124, binascii.crc_hqx(bytes(header[:124]), 0))
+    path.write_bytes(header)
+
+
+def iso9660_descriptor(kind, date):
+    descriptor = bytearray(2048)
+    descriptor[0:7] = bytes([kind]) + b"CD001\x01"
+    if kind != 255:
+        for offset, value in ((813, date), (830, date), (847, b"0" * 16),
+                              (864, date)):
+            descriptor[offset:offset + 17] = value + b"\0"
+    return descriptor
+
+
+def stamped_hybrid_image(mac_time, garbage):
+    """An HFS image dated mac_time, the way genisoimage leaves its hybrids.
+
+    The master directory block, its copy 1 KB before the end, and the file
+    record carry mac_time; the catalog leaf node's free space holds garbage;
+    sector 16 holds an ISO 9660 volume descriptor dated mac_time.
+    """
+    image = bytearray(hfs_image("Quake3", PEF, launchable_resources()))
+    struct.pack_into(">II", image, 1024 + 2, mac_time, mac_time)
+    stream = io.BytesIO(bytes(image))
+    volume = mac_app._HfsVolume("image", stream)
+    record_offset, _ = volume.find("Quake3")
+    struct.pack_into(">II", image, record_offset + 44, mac_time, mac_time)
+    leaf_offset, leaf = next(volume.leaf_nodes())
+    free_start = struct.unpack_from(">H", leaf, len(leaf) - 4)[0]
+    image[leaf_offset + free_start:leaf_offset + len(leaf) - 4] = (
+        garbage * len(leaf))[:len(leaf) - 4 - free_start]
+
+    date = (datetime(1904, 1, 1, tzinfo=timezone.utc)
+            + timedelta(seconds=mac_time)).strftime("%Y%m%d%H%M%S00").encode()
+    image = image.ljust(16 * 2048, b"\0")
+    image += iso9660_descriptor(1, date) + iso9660_descriptor(255, date)
+    alternate = bytearray(1024)
+    alternate[:162] = image[1024:1024 + 162]
+    return bytes(image + alternate)
+
+
+@contextlib.contextmanager
+def with_source_date_epoch(value):
+    """Set SOURCE_DATE_EPOCH to value, or remove it for None."""
+    with mock.patch.dict(os.environ):
+        os.environ.pop("SOURCE_DATE_EPOCH", None)
+        if value is not None:
+            os.environ["SOURCE_DATE_EPOCH"] = value
+        yield
+
+
+class ReproducibleDateTests(unittest.TestCase):
+    """Issue #405: with SOURCE_DATE_EPOCH, the build's and package mode's
+    containers carry it instead of the time Rez or genisoimage ran."""
+
+    SOURCE_DATE_EPOCH = 1767225600
+    EXPECTED = SOURCE_DATE_EPOCH + mac_app.MAC_EPOCH_OFFSET
+
+    def write_outputs(self, directory, rez_time):
+        directory.mkdir(parents=True)
+        pef = directory / "Quake3.pef"
+        pef.write_bytes(PEF)
+        resource_fork = launchable_resources()
+        outputs = (directory / "Quake3.bin", directory / "%Quake3.ad")
+        outputs[0].write_bytes(rez_macbinary("Quake3", PEF, resource_fork))
+        outputs[1].write_bytes(rez_appledouble(resource_fork))
+        (directory / "Quake3.ad").write_bytes(PEF)
+        stamp_macbinary_dates(outputs[0], rez_time)
+        return pef, outputs
+
+    def finalize(self, pef, outputs, source_date_epoch):
+        with with_source_date_epoch(source_date_epoch):
+            return run_mac_app("finalize", "--pef", pef, *outputs)
+
+    def test_two_builds_in_different_directories_are_identical(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        runs = []
+        for directory, rez_time in ((root / "a", 0xD0000000),
+                                    (root / "checkout-b" / "build", 0xE0000001)):
+            pef, outputs = self.write_outputs(directory, rez_time)
+            status, _, stderr = self.finalize(pef, outputs, str(self.SOURCE_DATE_EPOCH))
+            self.assertEqual(status, 0, stderr)
+            runs.append(outputs)
+
+        for first, second in zip(*runs):
+            with self.subTest(container=first.name):
+                self.assertEqual(first.read_bytes(), second.read_bytes())
+        header = runs[0][0].read_bytes()[:128]
+        self.assertEqual(struct.unpack_from(">II", header, 91),
+                         (self.EXPECTED, self.EXPECTED))
+        self.assertEqual(mac_app.load(str(runs[0][0])).flags, mac_app.K_HAS_BUNDLE)
+
+    def test_dates_are_kept_without_source_date_epoch(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for unset in (None, ""):
+            with self.subTest(source_date_epoch=unset):
+                pef, outputs = self.write_outputs(root / repr(unset), 0xD0000000)
+                status, _, stderr = self.finalize(pef, outputs, unset)
+                self.assertEqual(status, 0, stderr)
+                header = outputs[0].read_bytes()[:128]
+                self.assertEqual(struct.unpack_from(">II", header, 91),
+                                 (0xD0000000, 0xD0000000))
+
+                image = root / f"{unset!r}.img"
+                original = stamped_hybrid_image(0xD0000000, b"\xAA")
+                image.write_bytes(original)
+                with with_source_date_epoch(unset):
+                    self.assertEqual(run_mac_app("set-dates", image)[0], 0)
+                self.assertEqual(image.read_bytes(), original)
+
+    def test_invalid_source_date_epoch_fails_and_removes_outputs(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for value, message in (("tomorrow", "is not an integer"),
+                               ("-2082844801", "outside the Mac date range"),
+                               ("2212122496", "outside the Mac date range")):
+            with self.subTest(value=value):
+                pef, outputs = self.write_outputs(root / value, 0xD0000000)
+                status, _, stderr = self.finalize(pef, outputs, value)
+                self.assertEqual(status, 1)
+                self.assertIn(message, stderr)
+                for output in outputs:
+                    self.assertFalse(output.exists(), output.name)
+                with with_source_date_epoch(value):
+                    status, _, stderr = run_mac_app("set-dates", root)
+                self.assertEqual(status, 1)
+                self.assertIn(message, stderr)
+
+    def test_set_dates_makes_install_images_identical(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        images = (root / "one.img", root / "two.img")
+        images[0].write_bytes(stamped_hybrid_image(0xD0000000, b"\xAA"))
+        images[1].write_bytes(stamped_hybrid_image(0xE0000001, b"\x55\x01"))
+        with with_source_date_epoch(str(self.SOURCE_DATE_EPOCH)):
+            status, _, stderr = run_mac_app("set-dates", *images)
+        self.assertEqual(status, 0, stderr)
+        self.assertEqual(images[0].read_bytes(), images[1].read_bytes())
+
+        image = images[0].read_bytes()
+        for mdb in (1024, len(image) - 1024):
+            self.assertEqual(struct.unpack_from(">II", image, mdb + 2),
+                             (self.EXPECTED, self.EXPECTED))
+            self.assertEqual(struct.unpack_from(">I", image, mdb + 0x40)[0], 0)
+        stream = io.BytesIO(image)
+        volume = mac_app._HfsVolume("image", stream)
+        _, record = volume.find("Quake3")
+        self.assertEqual(struct.unpack_from(">III", record, 44),
+                         (self.EXPECTED, self.EXPECTED, 0))
+        _, leaf = next(volume.leaf_nodes())
+        free_start = struct.unpack_from(">H", leaf, len(leaf) - 4)[0]
+        self.assertEqual(leaf[free_start:len(leaf) - 4], bytes(len(leaf) - 4 - free_start))
+        descriptor = image[16 * 2048:17 * 2048]
+        for offset in (813, 830, 864):
+            self.assertEqual(descriptor[offset:offset + 17], b"2026010100000000\0")
+        self.assertEqual(descriptor[847:864], b"0" * 16 + b"\0")
+        self.assertEqual(mac_app.load(str(images[0]), "Quake3").data, PEF)
+
+    def test_set_dates_on_a_directory_sets_every_modification_time(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tree = root / "content"
+        (tree / "Quake 3 Arena" / "baseq3").mkdir(parents=True)
+        (tree / "Quake 3 Arena" / "baseq3" / "pak0.pk3").write_bytes(b"pak")
+        (tree / "Quake 3 Arena" / "%Quake3").write_bytes(b"ad")
+        with with_source_date_epoch(str(self.SOURCE_DATE_EPOCH)):
+            status, _, stderr = run_mac_app("set-dates", tree)
+        self.assertEqual(status, 0, stderr)
+        paths = [tree] + list(tree.rglob("*"))
+        self.assertEqual(len(paths), 5)
+        for path in paths:
+            with self.subTest(path=path.name):
+                self.assertEqual(path.stat().st_mtime, self.SOURCE_DATE_EPOCH)
+
+    @unittest.skipUnless(hasattr(os, "symlink") and os.name == "posix",
+                         "needs symbolic links")
+    def test_set_dates_skips_links_where_their_own_time_cannot_be_set(self):
+        """Native Windows Python has no lutimes: os.utime raises
+        NotImplementedError for follow_symlinks=False there."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        target = root / "outside.pk3"
+        target.write_bytes(b"pak")
+        os.utime(target, (1000000000, 1000000000))
+        tree = root / "content"
+        tree.mkdir()
+        (tree / "pak0.pk3").write_bytes(b"pak")
+        (tree / "link.pk3").symlink_to(target)
+        real_utime = os.utime
+
+        def windows_utime(path, times=None, *, follow_symlinks=True):
+            if not follow_symlinks:
+                raise NotImplementedError("utime: follow_symlinks unavailable on this platform")
+            return real_utime(path, times)
+
+        with mock.patch.object(mac_app.os, "utime", windows_utime), \
+                mock.patch.object(mac_app.os, "supports_follow_symlinks", set()), \
+                with_source_date_epoch(str(self.SOURCE_DATE_EPOCH)):
+            status, _, stderr = run_mac_app("set-dates", tree)
+        self.assertEqual(status, 0, stderr)
+        self.assertEqual((tree / "pak0.pk3").stat().st_mtime, self.SOURCE_DATE_EPOCH)
+        self.assertEqual(tree.stat().st_mtime, self.SOURCE_DATE_EPOCH)
+        self.assertEqual(target.stat().st_mtime, 1000000000)
+
+    def test_set_dates_neither_stamps_nor_walks_a_junction(self):
+        # A Windows junction: os.path.isjunction says so, os.path.islink does
+        # not, and os.walk before 3.12 would descend into it.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tree = root / "content"
+        (tree / "junction" / "inside").mkdir(parents=True)
+        (tree / "junction" / "inside" / "file.pk3").write_bytes(b"pak")
+        (tree / "pak0.pk3").write_bytes(b"pak")
+        for entry in (tree / "junction", tree / "junction" / "inside",
+                      tree / "junction" / "inside" / "file.pk3"):
+            os.utime(entry, (1000000000, 1000000000))
+        junction = str(tree / "junction")
+        with mock.patch.object(mac_app.os.path, "isjunction",
+                               lambda entry: os.path.normpath(entry) == junction, create=True), \
+                with_source_date_epoch(str(self.SOURCE_DATE_EPOCH)):
+            status, _, stderr = run_mac_app("set-dates", tree)
+        self.assertEqual(status, 0, stderr)
+        self.assertEqual((tree / "pak0.pk3").stat().st_mtime, self.SOURCE_DATE_EPOCH)
+        for entry in (tree / "junction", tree / "junction" / "inside",
+                      tree / "junction" / "inside" / "file.pk3"):
+            self.assertEqual(entry.stat().st_mtime, 1000000000, entry)
+
+    def test_set_dates_finds_junctions_without_isjunction(self):
+        # Python 3.11 on Windows: no os.path.isjunction, so a junction is
+        # found by its reparse point attribute in lstat.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tree = root / "content"
+        (tree / "junction" / "inside").mkdir(parents=True)
+        (tree / "pak0.pk3").write_bytes(b"pak")
+        os.utime(tree / "junction", (1000000000, 1000000000))
+        os.utime(tree / "junction" / "inside", (1000000000, 1000000000))
+        junction = os.path.normpath(str(tree / "junction"))
+        real_lstat = os.lstat
+
+        class Attributes:
+            def __init__(self, result, attributes):
+                self._result, self.st_file_attributes = result, attributes
+
+            def __getattr__(self, name):
+                return getattr(self._result, name)
+
+        def windows_lstat(entry, *args, **kwargs):
+            result = real_lstat(entry, *args, **kwargs)
+            return Attributes(result, 0x400 if os.path.normpath(str(entry)) == junction else 0x10)
+
+        saved = getattr(os.path, "isjunction", None)
+        if saved is not None:
+            del os.path.isjunction
+        try:
+            self.assertFalse(hasattr(mac_app.os.path, "isjunction"))
+            with mock.patch.object(mac_app.os, "lstat", windows_lstat), \
+                    with_source_date_epoch(str(self.SOURCE_DATE_EPOCH)):
+                status, _, stderr = run_mac_app("set-dates", tree)
+        finally:
+            if saved is not None:
+                os.path.isjunction = saved
+        self.assertEqual(status, 0, stderr)
+        self.assertEqual((tree / "pak0.pk3").stat().st_mtime, self.SOURCE_DATE_EPOCH)
+        self.assertEqual((tree / "junction").stat().st_mtime, 1000000000)
+        self.assertEqual((tree / "junction" / "inside").stat().st_mtime, 1000000000)
+
+
+GENISOIMAGE = shutil.which("genisoimage") or shutil.which("mkisofs")
+
+
+def describe_differences(first, second, limit=12):
+    """The first few runs of differing bytes between two files, with 2048-byte
+    sector numbers and the bytes around each, for a failure message."""
+    a, b = Path(first).read_bytes(), Path(second).read_bytes()
+    lines = [f"sizes {len(a)} and {len(b)}"]
+    runs = []
+    for offset in range(min(len(a), len(b))):
+        if a[offset] != b[offset]:
+            if runs and offset <= runs[-1][1] + 16:
+                runs[-1][1] = offset
+            else:
+                if len(runs) == limit:
+                    break
+                runs.append([offset, offset])
+    for start, end in runs:
+        low = start - start % 16
+        lines.append(f"  {start:#x}-{end:#x} ({end - start + 1} bytes), sector {start // 2048}"
+                     f" at {start % 2048}: {a[low:low + 48]!r} / {b[low:low + 48]!r}")
+    return "\n".join(lines)
+
+
+@unittest.skipUnless(GENISOIMAGE, "genisoimage and mkisofs are not installed")
+class InstallImageReproducibilityTests(unittest.TestCase):
+    """Issue #405: two install images made as build_mac.sh package makes them,
+    from the same files at different times, are byte-identical.
+
+    A 200 MB sparse pak0 makes HFS allocation blocks larger than 2 KB, as the
+    457 MB retail pak0 does. genisoimage then fills each fork's slack (its
+    logical end to the end of its last block) with uninitialized memory, and
+    puts the copy of the master directory block before its end padding, far
+    from the end of the allocation area.
+    """
+
+    SOURCE_DATE_EPOCH = 1767225600
+    EXPECTED = SOURCE_DATE_EPOCH + mac_app.MAC_EPOCH_OFFSET
+
+    def make_image(self, directory):
+        folder = directory / "content" / "Quake 3 Arena"
+        (folder / "baseq3").mkdir(parents=True)
+        with open(folder / "baseq3" / "pak0.pk3", "wb") as stream:
+            stream.truncate(200 * 1024 * 1024 + 4321)
+        for index in range(1, 9):
+            (folder / "baseq3" / f"pak{index}.pk3").write_bytes(
+                bytes([index]) * (1000 * index + 7))
+        (folder / "Quake3").write_bytes(PEF)
+        (folder / "%Quake3").write_bytes(rez_appledouble(launchable_resources()))
+        mapping = directory / "hfs_mapping.txt"
+        mapping.write_text("\n".join(shell_mapping_lines()) + "\n")
+        image = directory / "Quake3_Install.img"
+        with with_source_date_epoch(str(self.SOURCE_DATE_EPOCH)):
+            self.assertEqual(run_mac_app("set-dates", directory / "content")[0], 0)
+            subprocess.run(
+                [GENISOIMAGE, "-quiet", "-hfs", "-double", "-map", str(mapping),
+                 "-o", str(image), "-V", "Quake 3 Arena", str(directory / "content")],
+                env=dict(os.environ, TZ="UTC"), check=True, capture_output=True)
+            status, _, stderr = run_mac_app("set-dates", image)
+            self.assertEqual(status, 0, stderr)
+        return image
+
+    def test_every_iso9660_directory_record_gets_the_date(self):
+        # Staged without set-dates, so the files' and folders' own times reach
+        # the ISO side; set-dates on the image must replace every one.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folder = root / "content" / "Quake 3 Arena"
+        for sub in ("baseq3", "baseq3/deeper", "missionpack"):
+            (folder / sub).mkdir(parents=True)
+        for index in range(40):
+            (folder / "baseq3" / f"file{index}.cfg").write_bytes(b"x" * index)
+        (folder / "baseq3" / "deeper" / "one.txt").write_bytes(b"one")
+        (folder / "Quake3").write_bytes(PEF)
+        (folder / "%Quake3").write_bytes(rez_appledouble(launchable_resources()))
+        os.utime(folder / "baseq3", (1000000000, 1000000000))
+        mapping = root / "hfs_mapping.txt"
+        mapping.write_text("\n".join(shell_mapping_lines()) + "\n")
+        image = root / "small.img"
+        subprocess.run(
+            [GENISOIMAGE, "-quiet", "-hfs", "-double", "-map", str(mapping),
+             "-o", str(image), "-V", "Quake 3 Arena", str(root / "content")],
+            env=dict(os.environ, TZ="UTC"), check=True, capture_output=True)
+        with with_source_date_epoch(str(self.SOURCE_DATE_EPOCH)):
+            status, _, stderr = run_mac_app("set-dates", image)
+        self.assertEqual(status, 0, stderr)
+        moment = datetime.fromtimestamp(self.SOURCE_DATE_EPOCH, timezone.utc)
+        want = bytes([moment.year - 1900, moment.month, moment.day,
+                      moment.hour, moment.minute, moment.second, 0])
+        with open(image, "rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            offsets = mac_app._iso9660_record_dates(stream, 16 * 2048 + 156, stream.tell())
+            self.assertGreater(len(offsets), 50)
+            for offset in offsets:
+                stream.seek(offset)
+                self.assertEqual(stream.read(7), want, f"ISO record date at {offset:#x}")
+        self.assertEqual(mac_app.load(str(image), "Quake3").data, PEF)
+
+    def test_large_images_made_at_different_times_are_identical(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        first = self.make_image(root / "one")
+        # genisoimage stamps whole seconds.
+        time.sleep(1.1)
+        second = self.make_image(root / "a" / "second" / "checkout")
+
+        with open(first, "rb") as stream:
+            volume = mac_app._HfsVolume(str(first), stream)
+            mdb = volume._read(1024, 0x44, "master directory block")
+            self.assertGreater(struct.unpack_from(">I", mdb, 0x14)[0], 2048)
+            copies = mac_app._find_alternate_mdbs(str(first), stream, mdb)
+            self.assertEqual(len(copies), 1)
+            stream.seek(copies[0])
+            self.assertEqual(struct.unpack_from(">II", stream.read(10), 2),
+                             (self.EXPECTED, self.EXPECTED))
+            slack = list(mac_app._fork_slack(volume))
+            self.assertGreater(sum(length for _, length in slack), 0)
+            for offset, length in slack:
+                stream.seek(offset)
+                self.assertEqual(stream.read(length), bytes(length))
+        self.assertEqual(mac_app.load(str(first), "Quake3").data, PEF)
+        if not filecmp.cmp(first, second, shallow=False):
+            self.fail("two install images with the same SOURCE_DATE_EPOCH differ:\n"
+                      + describe_differences(first, second))
+
+        # The Disk Copy image takes its MacBinary dates from SOURCE_DATE_EPOCH.
+        wrapped = []
+        for image in (first, second):
+            output = image.with_name(image.name + ".bin")
+            with with_source_date_epoch(str(self.SOURCE_DATE_EPOCH)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                ndif_image.write_image(str(image), str(output), "Quake 3 Arena")
+            image.unlink()
+            wrapped.append(output)
+        self.assertTrue(filecmp.cmp(*wrapped, shallow=False),
+                        "two Disk Copy images with the same SOURCE_DATE_EPOCH differ")
 
 
 if __name__ == "__main__":

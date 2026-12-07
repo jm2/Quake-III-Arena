@@ -89,6 +89,35 @@ void		GetGWorld( CGrafPtr *port, GDHandle *gdh );
 void		SetGWorld( CGrafPtr port, GDHandle gdh );
 void		SetPort( GrafPtr port );
 
+enum {
+	blackColor	= 33,
+	whiteColor	= 30
+};
+
+void		ForeColor( long color );
+void		BackColor( long color );
+void		SetRect( Rect *r, short left, short top, short right, short bottom );
+void		EraseRect( const Rect *r );
+void		MoveTo( short h, short v );
+void		DrawText( const void *textBuf, short firstByte, short byteCount );
+
+/* ---- Events.h ---- */
+
+enum {
+	keyDownMask		= 0x0008,
+	autoKeyMask		= 0x0020,
+	charCodeMask	= 0x000000FF
+};
+
+typedef struct EventRecord {
+	short			what;
+	unsigned long	message;
+} EventRecord;
+
+void			FlushEvents( short whichMask, short stopMask );
+Boolean			WaitNextEvent( short eventMask, EventRecord *theEvent, unsigned long sleep, void *mouseRgn );
+unsigned long	TickCount( void );
+
 WindowPtr	NewCWindow( void *wStorage, const Rect *boundsRect, ConstStr255Param title,
 				Boolean visible, short procID, WindowPtr behind, Boolean goAwayFlag, long refCon );
 void		DisposeWindow( WindowPtr window );
@@ -183,9 +212,15 @@ typedef struct DSpContextAttributes {
 	unsigned long	reserved3[4];
 } DSpContextAttributes;
 
+typedef unsigned long	DisplayIDType;
+
 OSStatus	DSpStartup( void );
 OSStatus	DSpShutdown( void );
 OSStatus	DSpFindBestContext( DSpContextAttributes *inDesiredAttributes, DSpContextReference *outContext );
+OSStatus	DSpGetFirstContext( DisplayIDType inDisplayID, DSpContextReference *outContext );
+OSStatus	DSpGetNextContext( DSpContextReference inCurrentContext, DSpContextReference *outContext );
+OSStatus	DSpContext_GetDisplayID( DSpContextReference inContext, DisplayIDType *outDisplayID );
+OSStatus	DSpContext_GetFrontBuffer( DSpContextReference inContext, CGrafPtr *outFrontBuffer );
 OSStatus	DSpContext_Reserve( DSpContextReference inContext, DSpContextAttributes *inDesiredAttributes );
 OSStatus	DSpContext_Release( DSpContextReference inContext );
 OSStatus	DSpContext_GetAttributes( DSpContextReference inContext, DSpContextAttributes *outAttributes );
@@ -197,8 +232,10 @@ OSStatus	DSpContext_FadeGammaIn( const void *inZeroIntensityColor, void *inCallb
 typedef unsigned long	GLenum;
 typedef unsigned char	GLboolean;
 typedef long			GLint;
+typedef int	GLsizei;
 typedef unsigned long	GLbitfield;
 typedef float			GLclampf;
+typedef float			GLfloat;
 typedef unsigned char	GLubyte;
 
 #define GL_FALSE					0
@@ -212,6 +249,13 @@ typedef unsigned char	GLubyte;
 #define GL_TRANSFORM_HINT_APPLE		0x85B1
 
 void	glHint( GLenum target, GLenum mode );
+void	glMultiTexCoord2fARB( GLenum texture, GLfloat s, GLfloat t );
+void	glActiveTextureARB( GLenum texture );
+void	glClientActiveTextureARB( GLenum texture );
+void	glLockArraysEXT( GLint first, GLsizei count );
+void	glUnlockArraysEXT( void );
+void	qglGetIntegerv( GLenum name, GLint *value );
+#define GL_MAX_ACTIVE_TEXTURES_ARB	0x84E2
 
 typedef struct FakeAGLPixelFormat	*AGLPixelFormat;
 typedef struct FakeAGLContext		*AGLContext;
@@ -240,10 +284,6 @@ typedef CGrafPtr					AGLDrawable;
 #define AGL_NO_ERROR			0
 #define AGL_BAD_ALLOC			10016
 
-#define GLM_PAGE_SIZE			0x0001
-#define GLM_NUMBER_PAGES		0x0002
-#define GLM_CURRENT_MEMORY		0x0003
-#define GLM_MAXIMUM_MEMORY		0x0004
 
 void			aglGetVersion( GLint *major, GLint *minor );
 AGLPixelFormat	aglChoosePixelFormat( const AGLDevice *gdevs, GLint ndev, const GLint *attribs );

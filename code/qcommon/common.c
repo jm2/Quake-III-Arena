@@ -89,6 +89,7 @@ cvar_t	*com_logfile;		// 1 = buffer log, 2 = flush after each print
 cvar_t	*com_showtrace;
 cvar_t	*com_version;
 cvar_t	*com_protocol;
+cvar_t	*com_authServer;
 cvar_t	*com_blood;
 cvar_t	*com_buildScript;	// for automated data building scripts
 cvar_t	*com_introPlayed;
@@ -114,16 +115,17 @@ qboolean	com_fullyInitialized;
 char	com_errorMessage[MAXPRINTMSG];
 
 // Flight Recorder
+#ifdef __MACOS__
+void Sys_BootLogWrite( const char *text );	// mac_bootlog.c
+#endif
 #define FLIGHT_RECORDER_SIZE (256 * 1024)
 static char flightRecorderBuffer[FLIGHT_RECORDER_SIZE];
 static int flightRecorderHead = 0;
 static int flightRecorderTotal = 0;
 
-// Append to the in-memory flight-recorder ring only. Intentionally does NOT
-// touch the disk per call: on Mac OS 9 each fopen/fwrite/fclose triplet traps
-// into the File Manager and yields cooperatively, and Com_FlightRecord fires
-// from many points in startup. The ring is flushed by Com_DumpFlightRecord,
-// which Sys_Error and the Cmd-D panic-key handler call.
+// Append to the in-memory flight-recorder ring, and on the Mac to the boot log,
+// a disk write per line (mac_bootlog.c). The ring is flushed by
+// Com_DumpFlightRecord, which Sys_Error and the Cmd-D panic-key handler call.
 void QDECL Com_FlightRecord( const char *fmt, ... ) {
     va_list argptr;
     char text[1024];
@@ -137,6 +139,10 @@ void QDECL Com_FlightRecord( const char *fmt, ... ) {
 
     if ( len < 0 ) return;
     if ( len > sizeof(text)-1 ) len = sizeof(text)-1;
+
+#ifdef __MACOS__
+    Sys_BootLogWrite( text );
+#endif
 
     for ( i = 0; i < len; i++ ) {
         flightRecorderBuffer[flightRecorderHead] = text[i];
@@ -425,7 +431,6 @@ quake3 set test blah + map test
 ============================================================================
 */
 
-#define	MAX_CONSOLE_LINES	32
 int		com_numConsoleLines;
 char	*com_consoleLines[MAX_CONSOLE_LINES];
 
@@ -1918,9 +1923,13 @@ void *Hunk_AllocateTempMemory( int size ) {
 
 	Hunk_SwapBanks();
 
+	// a size from a pk3 entry can be near INT_MAX: check before adding to it
+	if ( size < 0 || size > INT_MAX - 3 - (int)sizeof( hunkHeader_t ) ) {
+		Com_Error( ERR_DROP, "Hunk_AllocateTempMemory: failed on %i", size );
+	}
 	size = ( (size+3)&~3 ) + sizeof( hunkHeader_t );
 
-	if ( hunk_temp->temp + hunk_permanent->permanent + size > s_hunkTotal ) {
+	if ( size > s_hunkTotal - hunk_temp->temp - hunk_permanent->permanent ) {
 		Com_Error( ERR_DROP, "Hunk_AllocateTempMemory: failed on %i", size );
 	}
 
@@ -2586,6 +2595,12 @@ void Com_Init( char *commandLine ) {
 	Sys_LogPrintf("Com_Init: FS_InitFilesystem\n"); 
 	FS_InitFilesystem ();
 	Sys_LogPrintf("Com_Init: FS done\n"); 
+
+	// The authorize server. id's no longer answers, so nothing is asked unless
+	// this names one. The client sends it the CD key, so only the command line
+	// may: CVAR_INIT keeps config files out, which is why this comes before the
+	// first exec below, and CVAR_PROTECTED keeps out VMs, and so servers' pk3s.
+	com_authServer = Cvar_Get( "com_authServer", "", CVAR_INIT | CVAR_PROTECTED );
 
 	Com_InitJournaling();
 	Sys_LogPrintf("Com_Init: Journaling done\n"); 
@@ -3478,10 +3493,13 @@ static void FindMatches( const char *s ) {
 		return;
 	}
 
-	// cut shortestMatch to the amount common with s
-	for ( i = 0 ; s[i] ; i++ ) {
-		if ( tolower((unsigned char)shortestMatch[i]) != tolower((unsigned char)s[i]) ) {
+	// cut shortestMatch to the amount common with s, stopping at the end of
+	// either: a server's systeminfo can create cvar names far longer than
+	// shortestMatch (ioquake3's form)
+	for ( i = 0 ; shortestMatch[i] ; i++ ) {
+		if ( !s[i] || tolower((unsigned char)shortestMatch[i]) != tolower((unsigned char)s[i]) ) {
 			shortestMatch[i] = 0;
+			break;
 		}
 	}
 }

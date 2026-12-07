@@ -5,16 +5,19 @@
  * to rely on libRetroConsole, whose first printf ran InitGraf, InitFonts,
  * InitWindows and InitMenus.  main must now run id's InitMacStuff sequence
  * (MaxApplZone, MoreMasters, InitGraf, InitFonts, FlushEvents, InitWindows,
- * InitMenus, TEInit, InitDialogs, InitCursor) before it writes anything, calls
- * any Sys_* function or reads the keyboard with GetKeys.
+ * InitMenus, TEInit, InitDialogs, InitCursor) before it opens the console
+ * window or reads the keyboard with GetKeys.  Between MoreMasters and InitGraf it
+ * starts the boot log, which needs no Toolbox, because a real G4 froze with the
+ * menu bar cleared and left no log.  A Sys_Error that early initializes the
+ * Toolbox for its alert.
  *
  * #10: the console window opens only when output is wanted (viewlog, the
  * Shift prompt at launch, or errors on stderr).  Default startup must not open
  * it, and its log lines must still reach the crash-dump ring.
  *
  * The follow-up to #499: Sys_Error writes the crash log before stderr can
- * create the window, then shows retail's Stop alert unless DrawSprocket still
- * holds the display; opening the window mid-game restores the current port;
+ * create the window, releases a display DrawSprocket still holds, then shows
+ * retail's Stop alert; opening the window mid-game restores the current port;
  * every write is gated, so viewlog 0 also stops output to a window the Shift
  * prompt opened; and a static module failure waits for Return.
  *
@@ -108,11 +111,11 @@ static void GetKeys( KeyMap keys ) {
 int Sys_ConsoleWanted( int fd );
 ssize_t _consolewrite( int fd, const void *buf, size_t count );
 ssize_t _consoleread( int fd, void *buf, size_t count );
+void Sys_ConsoleDraw( GrafPtr window );	/* mac_consolehooks.cc */
 
 static int			windowOpen;
 static char			windowText[16384];
 static char			ring[16384];		/* what Sys_LogRecord kept */
-static int			outputBeforeToolbox;
 static const char	*typed;				/* what is typed into the window */
 static int			draining;
 
@@ -123,6 +126,12 @@ GrafPtr FakeConsoleWindowOpen( const Rect *r ) {
 	Event( "console window" );
 	windowOpen = 1;
 	return &consolePort;
+}
+
+static int			windowDraws;
+void FakeConsoleWindowDraw( void ) {
+	Check( windowOpen, "only an open window is drawn" );
+	windowDraws++;
 }
 
 void FakeConsoleWindowWrite( const char *s, int n ) {
@@ -173,9 +182,6 @@ static void CloseWindow( void ) {
 }
 
 static void ConsoleWrite( int fd, const char *text ) {
-	if ( !toolboxReady ) {
-		outputBeforeToolbox = 1;
-	}
 	Event( "output" );
 	Check( _consolewrite( fd, text, strlen( text ) ) == (ssize_t)strlen( text ),
 		"_consolewrite takes the whole write" );
@@ -342,6 +348,21 @@ void QDECL Com_Printf( const char *fmt, ... ) {
 }
 
 static qboolean	consoleDisplayed;	/* mac_console.c's */
+static qboolean	sys_toolboxReady;	/* mac_main.c's */
+
+/* The boot log (mac_bootlog.c has its own regression). */
+static void Sys_StartBootLog( void ) { Event( "Sys_StartBootLog" ); }
+static void Sys_Heartbeat( void ) { }
+void Sys_BootLogFlush( void ) { Event( "Sys_BootLogFlush" ); }
+void Sys_BootLogClose( void ) { Event( "Sys_BootLogClose" ); }
+void Sys_InstallCrashHandler( void ) { Event( "Sys_InstallCrashHandler" ); }
+void Sys_RemoveCrashHandler( void ) { Event( "Sys_RemoveCrashHandler" ); }
+
+/* mac_glimp.c's, which tests/mac_glimp_regression.c covers */
+void GLimp_ReleaseDisplay( void ) {
+	Event( "GLimp_ReleaseDisplay" );
+	glConfig.isFullscreen = qfalse;
+}
 
 #define printf		FakePrintf
 #define fprintf		FakeFprintf
@@ -427,7 +448,7 @@ static int RunMain( const char *name, int shift, const char *line, const char *p
 	staticModulesError = NULL;
 	CloseWindow();
 	ring[0] = '\0';
-	outputBeforeToolbox = 0;
+	sys_toolboxReady = qfalse;
 	consoleDisplayed = qfalse;
 	comInitCalls = 0;
 	comInitCommandLine[0] = '\0';
@@ -448,12 +469,18 @@ static void CheckToolboxFirst( void ) {
 	};
 	int					i;
 
-	Check( !outputBeforeToolbox, "no output before the Toolbox is initialized" );
 	for ( i = 0 ; i < (int)( sizeof( order ) / sizeof( order[0] ) ) ; i++ ) {
-		Check( numEvents > i && !strcmp( events[i], order[i] ),
-			"main starts with MaxApplZone, MoreMasters, InitGraf, InitFonts, FlushEvents, "
+		Check( EventCount( order[i] ) == 1
+			&& EventIndex( order[i] ) > ( i ? EventIndex( order[i - 1] ) : -1 ),
+			"main runs once, in order, MaxApplZone, MoreMasters, InitGraf, InitFonts, FlushEvents, "
 			"InitWindows, InitMenus, TEInit, InitDialogs, InitCursor" );
 	}
+	Check( EventIndex( "MaxApplZone" ) == 0 && EventIndex( "MoreMasters" ) == 1,
+		"the heap is set up before anything can allocate" );
+	Check( EventIndex( "Sys_StartBootLog" ) > 0 && EventIndex( "Sys_StartBootLog" ) < EventIndex( "InitGraf" ),
+		"the boot log is running before the Toolbox can freeze" );
+	Check( strstr( ring, "main: InitWindows\n" ) && strstr( ring, "main: EventAvail\n" )
+		&& strstr( ring, "main: Toolbox ready\n" ), "the log says how far the Toolbox got" );
 	Check( EventIndex( "EventAvail" ) > EventIndex( "InitCursor" ),
 		"EventAvail brings the application to the front after the Toolbox is up" );
 	Check( EventIndex( "VM_InitStaticModules" ) > EventIndex( "InitCursor" ),
@@ -485,6 +512,15 @@ static void RunSysError( const char *name, qboolean fullscreen, const char *fmt,
 
 static void CheckGetKeysAfterToolbox( void ) {
 	Check( EventIndex( "GetKeys" ) > EventIndex( "InitCursor" ), "GetKeys runs after the Toolbox is initialized" );
+	Check( EventIndex( "Sys_StartBootLog" ) >= 0 && EventIndex( "Sys_StartBootLog" ) < EventIndex( "Com_Init" ),
+		"the boot log is running before Com_Init can freeze" );
+	Check( EventIndex( "Sys_InstallCrashHandler" ) >= 0 && EventIndex( "Sys_InstallCrashHandler" ) < EventIndex( "Com_Init" ),
+		"crashes are caught from before Com_Init" );
+	/* a real G4 froze here and left no log: GetKeys starts the parameters */
+	Check( EventIndex( "Sys_StartBootLog" ) < EventIndex( "GetKeys" ),
+		"the boot log is running before the parameters are read" );
+	Check( EventIndex( "Sys_InstallCrashHandler" ) < EventIndex( "GetKeys" ),
+		"crashes are caught from before the parameters are read" );
 }
 
 int main( int argc, char **argv ) {
@@ -504,7 +540,7 @@ int main( int argc, char **argv ) {
 	Check( result == -1 && comInitCalls == 1, "Com_Init is reached" );
 	CheckToolboxFirst();
 	CheckGetKeysAfterToolbox();
-	Check( EventIndex( "output" ) > EventIndex( "InitCursor" ), "there is startup output, after the Toolbox" );
+	Check( EventIndex( "output" ) >= 0, "there is startup output" );
 	Check( !windowOpen, "no console window with viewlog 0 and no error" );
 	Check( strstr( ring, "main: START\n" ) != NULL, "the crash ring has main: START" );
 	Check( strstr( ring, "main: command line: \n" ) != NULL, "the crash ring has the command line" );
@@ -520,6 +556,19 @@ int main( int argc, char **argv ) {
 	Check( !windowOpen, "no console window with a parameters file" );
 	Check( !strcmp( comInitCommandLine, "+set fs_game mymod\nsafe\n" ), "the file reaches Com_Init" );
 	Check( strstr( ring, "main: startup parameters read from" ) != NULL, "the crash ring has the file's path" );
+
+	/* the log and crash handler start before the file, which can turn them off */
+	Check( EventIndex( "Sys_BootLogClose" ) < 0 && EventIndex( "Sys_RemoveCrashHandler" ) < 0,
+		"the log and crash handler stay on by default" );
+	result = RunMain( "log and crash handler off", 0, NULL,
+		"+set sys_bootlog 0\r+set sys_crashhandler 0\r", 0 );
+	Check( result == -1, "Com_Init is reached" );
+	CheckGetKeysAfterToolbox();
+	Check( EventIndex( "Sys_BootLogClose" ) >= 0 && EventIndex( "Sys_BootLogClose" ) < EventIndex( "Com_Init" ),
+		"sys_bootlog 0 closes the log before Com_Init" );
+	Check( EventIndex( "Sys_RemoveCrashHandler" ) >= 0
+		&& EventIndex( "Sys_RemoveCrashHandler" ) < EventIndex( "Com_Init" ),
+		"sys_crashhandler 0 removes the handler before Com_Init" );
 
 	/* viewlog 1 opens the window when Com_Init shows the console */
 	result = RunMain( "viewlog 1", 0, NULL, NULL, 1 );
@@ -541,6 +590,11 @@ int main( int argc, char **argv ) {
 	Sys_Print( "engine: mid-game\n" );
 	Check( strstr( windowText, "engine: mid-game\n" ) != NULL, "engine output reaches the window" );
 	Check( currentPort == &gamePort, "writing to the console window keeps the current port" );
+	/* #19: DoUpdate redraws the console window, and only that window */
+	Sys_ConsoleDraw( &gamePort );
+	Check( windowDraws == 0, "an update of the game window does not draw the console" );
+	Sys_ConsoleDraw( &consolePort );
+	Check( windowDraws == 1, "an update of the console window redraws it" );
 
 	/* Shift held: the prompt is shown in the window and the typed line used */
 	result = RunMain( "Shift prompt", 1, "+set s_initsound 1\n", "+set fs_game ignored\n", 0 );
@@ -592,7 +646,7 @@ int main( int argc, char **argv ) {
 	CloseWindow();
 	toolboxReady = 0;
 	typed = NULL;
-	outputBeforeToolbox = 0;
+	sys_toolboxReady = qfalse;
 	consoleDisplayed = qfalse;
 	staticModulesError = "static module failure";
 	{
@@ -605,7 +659,6 @@ int main( int argc, char **argv ) {
 		}
 	}
 	Check( result == 1, "main returns 1" );
-	Check( !outputBeforeToolbox, "no output before the Toolbox is initialized" );
 	Check( EventIndex( "VM_InitStaticModules" ) > EventIndex( "InitCursor" ), "the Toolbox is initialized first" );
 	Check( windowOpen && strstr( windowText, "static module failure" ) != NULL, "the error is in the window" );
 	Check( strstr( windowText, "Press Return to quit." ) != NULL, "the Return prompt is in the window" );
@@ -628,6 +681,9 @@ int main( int argc, char **argv ) {
 	Check( !strcmp( alertTitle, "Quake 3 Error:" ) && !strcmp( alertMessage, "fatal 7" ),
 		"the alert shows the error, as retail" );
 	Check( exitStatus == 1, "Sys_Error exits with 1" );
+	Check( EventIndex( "Sys_BootLogFlush" ) >= 0 && EventIndex( "Sys_BootLogFlush" ) < EventIndex( "alert" ),
+		"the boot log is on disk before the alert waits for the player" );
+	Check( EventIndex( "Sys_BootLogClose" ) > EventIndex( "alert" ), "and closed when the game exits" );
 
 	/* a message longer than a Pascal string is cut at 255 bytes */
 	memset( longLine, 'c', 300 );
@@ -636,11 +692,23 @@ int main( int argc, char **argv ) {
 	Check( strlen( alertMessage ) == 255 && !strncmp( alertMessage, longLine, 255 ),
 		"the alert shows the first 255 bytes" );
 
-	/* no alert while DrawSprocket still holds the display */
+	/* a recursive error still holds the display: give it back, then show the alert */
 	RunSysError( "Sys_Error fullscreen", qtrue, "recursive" );
-	Check( EventIndex( "crash log" ) >= 0 && EventIndex( "alert" ) < 0 && exitStatus == 1,
-		"Sys_Error exits without an alert while the display is captured" );
+	Check( EventIndex( "crash log" ) >= 0 && EventIndex( "crash log" ) < EventIndex( "GLimp_ReleaseDisplay" ),
+		"the crash log is safe before the display is touched" );
+	Check( EventIndex( "GLimp_ReleaseDisplay" ) >= 0 && EventIndex( "GLimp_ReleaseDisplay" ) < EventIndex( "alert" ) && exitStatus == 1,
+		"Sys_Error releases a captured display, then shows the alert" );
 	Check( EventIndex( "SNDDMA_Shutdown" ) >= 0, "Sys_Error closes the sound channel before it exits" );
+
+	/* the boot log starts before the Toolbox, and can fail there (Sys_GetCwd) */
+	sys_toolboxReady = qfalse;
+	toolboxReady = 0;
+	RunSysError( "Sys_Error before the Toolbox", qfalse, "early" );
+	Check( EventCount( "InitCursor" ) == 1 && EventIndex( "InitCursor" ) < EventIndex( "console window" )
+		&& EventIndex( "InitCursor" ) < EventIndex( "alert" ), "the Toolbox is initialized for the alert" );
+	RunSysError( "Sys_Error after the Toolbox", qfalse, "late" );
+	Check( EventIndex( "InitCursor" ) < 0, "the Toolbox is not initialized twice" );
+	Check( EventIndex( "Sys_RemoveCrashHandler" ) > EventIndex( "alert" ), "the crash handler is removed before the exit" );
 
 	CloseWindow();
 

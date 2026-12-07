@@ -189,19 +189,20 @@ static int retroLogTotal = 0;
 
 // Sys_LogPrintf implementation
 //
-// Writes to the in-memory ring buffer, and to the Retro68 console window
-// once that is shown (Sys_ConsoleWanted, mac_consolehooks.cc).
-// Intentionally does NOT touch the disk per call: on Mac OS 9 each
-// fopen/fwrite/fclose triplet traps into the File Manager and yields
-// cooperatively, and Sys_LogPrintf is called many times per frame from
-// Sys_GetEvent. The ring is flushed to disk by Sys_DumpRetroLogs, which
-// is called from Sys_Quit, Sys_Error, and the Cmd-D panic-key handler.
-// Append raw text to the in-memory ring only (no console output). Used by
-// Sys_Print so that ALL engine console output reaches the crash-dump ring
-// even when the on-screen console is hidden (viewlog 0).
+// Writes to the in-memory ring buffer and the boot log (mac_bootlog.c), and to
+// the Retro68 console window once that is shown (Sys_ConsoleWanted,
+// mac_consolehooks.cc). The ring reaches the disk through Sys_DumpRetroLogs,
+// which is called from Sys_Quit, Sys_Error, and the Cmd-D panic-key handler.
+// Each line of the boot log is a disk write, so keep this out of loops that
+// run every frame.
+// Append raw text to the in-memory ring and the boot log (no console output).
+// Used by Sys_Print so that ALL engine console output reaches the crash-dump
+// ring even when the on-screen console is hidden (viewlog 0).
 void Sys_LogRecord( const char *text ) {
     int len = strlen( text );
     int i;
+
+    Sys_BootLogWrite( text );
 
     for ( i = 0; i < len; i++ ) {
         retroLogBuffer[retroLogHead] = text[i];
@@ -294,48 +295,7 @@ sysEvent_t Sys_GetEvent( void ) {
     }
     */
 
-    // Pump Mac OS events (keyboard via WaitNextEvent)
-    Sys_SendKeyEvents();
-    // Pump InputSprocket events (mouse)
-    Sys_Input();
-
-    // A dedicated server's console commands, as id's Sys_PumpEvents and
-    // unix_main.c read them
-    {
-        char    *s;
-        char    *b;
-        int     len;
-
-        s = Sys_ConsoleInput();
-        if ( s ) {
-            len = strlen( s ) + 1;
-            b = Z_Malloc( len );
-            strcpy( b, s );
-            Sys_QueEvent( 0, SE_CONSOLE, 0, 0, len, b );
-        }
-    }
-
-    // Check for network packets and queue them as SE_PACKET (same pattern
-    // as unix_main.c). Without this, Sys_GetPacket had no caller at all and
-    // the engine could never receive UDP traffic.
-    {
-        static byte sys_packetReceived[MAX_MSGLEN];
-        msg_t       netmsg;
-        netadr_t    adr;
-
-        MSG_Init( &netmsg, sys_packetReceived, sizeof( sys_packetReceived ) );
-        if ( Sys_GetPacket( &adr, &netmsg ) ) {
-            netadr_t  *buf;
-            int       len;
-
-            // copy out to a separate buffer for queuing; freed by Com_EventLoop
-            len = sizeof( netadr_t ) + netmsg.cursize;
-            buf = Z_Malloc( len );
-            *buf = adr;
-            memcpy( buf+1, netmsg.data, netmsg.cursize );
-            Sys_QueEvent( 0, SE_PACKET, 0, 0, len, buf );
-        }
-    }
+    Sys_PumpEvents();
 
     if ( eventOverflows ) {
         Com_Printf( "Sys_QueEvent: overflow, dropped %i events\n", eventOverflows );
@@ -381,6 +341,9 @@ void Sys_Init( void ) {
     // was declared but never registered (NULL deref in fullscreen).
     sys_waitNextEvent = Cvar_Get( "sys_waitNextEvent", "0", CVAR_ARCHIVE );
 
+    // the Finder's Open Application, Open Documents and Quit (#19)
+    Sys_InitAppleEvents();
+
     Sys_InitNetworking();
     Sys_InitInput();
 }
@@ -398,9 +361,15 @@ void Sys_Quit( void ) {
     // could never be seen or answered, so every quit and fatal error
     // presented as a machine hang.
     Sys_DumpRetroLogs( "retro68_console.txt" );
+    Sys_LogPrintf( "Sys_Quit: exit\n" );
+    Sys_BootLogClose();
+    Sys_RemoveCrashHandler();
 
     exit( 0 );
 }
+
+static qboolean sys_toolboxReady;
+static void Sys_InitToolbox( void );
 
 void Sys_Error( const char *error, ... ) {
     va_list argptr;
@@ -422,6 +391,11 @@ void Sys_Error( const char *error, ... ) {
     Sys_LogRecord( text );
     Sys_LogRecord( "\n" );
     Sys_DumpRetroLogs("retro68_console_crash.txt");
+    Sys_BootLogFlush();
+    Sys_InitToolbox();	// for the alert, if main has not got that far
+    // Com_Error's CL_Shutdown has normally released the display; a recursive
+    // error has not, and nothing could be seen or answered on a captured one
+    GLimp_ReleaseDisplay();
     fprintf( stderr, "Sys_Error: %s\n", text );
     // a recursive error skips CL_Shutdown: stop the channel looping the
     // last mixed buffer under the alert, and close it before exit
@@ -430,21 +404,19 @@ void Sys_Error( const char *error, ... ) {
     Sys_ShutdownNetworking();
 
     // As retail, a Stop alert (ALRT 128, mac_resources.r) keeps the message
-    // on screen until it is dismissed. Com_Error's CL_Shutdown releases a
-    // DrawSprocket display first; while one is still held (a recursive
-    // error), the alert could be neither seen nor answered, so skip it.
-    if ( !glConfig.isFullscreen ) {
-        strcpy( (char *)title + 1, "Quake 3 Error:" );
-        title[0] = strlen( (char *)title + 1 );
-        length = strlen( text );
-        if ( length > 255 ) {
-            length = 255;
-        }
-        message[0] = length;
-        memcpy( message + 1, text, length );
-        ParamText( title, message, message, message );
-        StopAlert( 128, NULL );
+    // on screen until it is dismissed.
+    strcpy( (char *)title + 1, "Quake 3 Error:" );
+    title[0] = strlen( (char *)title + 1 );
+    length = strlen( text );
+    if ( length > 255 ) {
+        length = 255;
     }
+    message[0] = length;
+    memcpy( message + 1, text, length );
+    ParamText( title, message, message, message );
+    StopAlert( 128, NULL );
+    Sys_BootLogClose();
+    Sys_RemoveCrashHandler();
     exit( 1 );
 }
 
@@ -476,9 +448,57 @@ unsigned Sys_Entropy( void ) {
     return micros.lo ^ ((unsigned)micros.hi << 16) ^ ((unsigned)TickCount() << 24);
 }
 
+/*
+==================
+Sys_PumpEvents
+
+Queues what has arrived: at most one Event Manager event, the InputSprocket
+mouse, a dedicated server's console line, and one network packet.  Called by
+Sys_GetEvent and, as on retail, by the renderer during long frames
+(tr_backend.c), so that key releases, updates and suspend, resume and Apple
+Events are not left waiting (#19).  It was empty, so those calls did
+nothing.  Nothing it calls pumps again.
+==================
+*/
 void Sys_PumpEvents( void ) {
-    // Basic event loop pump if needed here
-    // Usually handled in Sys_GetEvent or main loop
+    static byte sys_packetReceived[MAX_MSGLEN];
+    msg_t       netmsg;
+    netadr_t    adr;
+    char        *s;
+
+    // Pump Mac OS events (keyboard via WaitNextEvent)
+    Sys_SendKeyEvents();
+    // Pump InputSprocket events (mouse)
+    Sys_Input();
+
+    // A dedicated server's console commands, as id's Sys_PumpEvents and
+    // unix_main.c read them
+    s = Sys_ConsoleInput();
+    if ( s ) {
+        char    *b;
+        int     len;
+
+        len = strlen( s ) + 1;
+        b = Z_Malloc( len );
+        strcpy( b, s );
+        Sys_QueEvent( 0, SE_CONSOLE, 0, 0, len, b );
+    }
+
+    // Check for network packets and queue them as SE_PACKET (same pattern
+    // as unix_main.c). Without this, Sys_GetPacket had no caller at all and
+    // the engine could never receive UDP traffic.
+    MSG_Init( &netmsg, sys_packetReceived, sizeof( sys_packetReceived ) );
+    if ( Sys_GetPacket( &adr, &netmsg ) ) {
+        netadr_t  *buf;
+        int       len;
+
+        // copy out to a separate buffer for queuing; freed by Com_EventLoop
+        len = sizeof( netadr_t ) + netmsg.cursize;
+        buf = Z_Malloc( len );
+        *buf = adr;
+        memcpy( buf+1, netmsg.data, netmsg.cursize );
+        Sys_QueEvent( 0, SE_PACKET, 0, 0, len, buf );
+    }
 }
 
 // Yield to system to prevent timing race conditions
@@ -662,8 +682,6 @@ void Sys_EndStreamedFile( int handle ) {}
 int Sys_StreamedRead( void *buffer, int size, int count, int handle ) {
     return FS_Read( buffer, size * count, handle );
 }
-void Sys_ShowIP( void ) {}
-char *Sys_GetClipboardData( void ) { return NULL; }
 qboolean Sys_LowPhysicalMemory( void ) { return qfalse; }
 
 cvar_t *sys_waitNextEvent;
@@ -1368,12 +1386,16 @@ static int Sys_ReadStartupFile( const char *path, char *text, int textSize,
 	int		textLength;
 	int		readError;
 
+	Sys_LogPrintf( "main: parameters: opening %s\n", path );
 	f = fopen( path, "rb" );
 	if ( !f ) {
+		Sys_LogPrintf( "main: parameters: no file\n" );
 		return 0;
 	}
+	Sys_LogPrintf( "main: parameters: reading\n" );
 	textLength = (int)fread( text, 1, textSize, f );
 	readError = ferror( f );
+	Sys_LogPrintf( "main: parameters: read %d bytes, closing\n", textLength );
 	fclose( f );
 	if ( readError ) {
 		return -2;
@@ -1407,8 +1429,9 @@ static int Sys_StartupError( const char *error ) {
 ==================
 Sys_InitToolbox
 
-Initializes the Toolbox once, before anything draws, logs or reads the
-keyboard, as id's InitMacStuff did (issue #263). Retro68's startup code
+Initializes the Toolbox once, before anything draws or reads the keyboard, as
+id's InitMacStuff did (issue #263). Only the boot log, which needs none of it,
+is started first. Retro68's startup code
 initializes none of it, and its console used to do so as a side effect of
 the first printf. That console now opens only on demand
 (mac_consolehooks.cc), so main must not depend on it. The EventAvail calls
@@ -1420,21 +1443,244 @@ static void Sys_InitToolbox( void ) {
 	EventRecord	event;
 	int			i;
 
-	MaxApplZone();
-	MoreMasters();
+	if ( sys_toolboxReady ) {
+		return;
+	}
+	sys_toolboxReady = qtrue;
 
+	Sys_LogPrintf( "main: InitGraf\n" );
 	InitGraf( &qd.thePort );
 	InitFonts();
 	FlushEvents( everyEvent, 0 );
+	Sys_LogPrintf( "main: InitWindows\n" );
 	InitWindows();
 	InitMenus();
 	TEInit();
 	InitDialogs( NULL );
 	InitCursor();
 
+	Sys_LogPrintf( "main: EventAvail\n" );
 	for ( i = 0 ; i < 5 ; i++ ) {
 		EventAvail( everyEvent, &event );
 	}
+	Sys_LogPrintf( "main: Toolbox ready\n" );
+}
+
+#ifndef Q3_BUILD_REV
+#define Q3_BUILD_REV "unknown"
+#endif
+
+// what a log needs to say about the machine it came from
+// the sections, from the linker: PC - _text is the address in the XCOFF
+extern char _text[], _data[];
+
+/*
+==================
+Sys_GestaltValue
+==================
+*/
+static long Sys_GestaltValue( OSType selector ) {
+	long	value;
+
+	if ( Gestalt( selector, &value ) != noErr ) {
+		return -1;
+	}
+	return value;
+}
+
+/*
+==================
+Sys_LogSystemFacts
+
+The first lines of a log: what built it and what it ran on, so a report can
+be read without knowing the machine.
+==================
+*/
+static void Sys_LogSystemFacts( void ) {
+	ProcessSerialNumber	psn;
+	ProcessInfoRec		info;
+	int					stackProbe;
+
+	Sys_LogPrintf( "build: %s, PEF code section at %p, data at %p\n", Q3_BUILD_REV, (void *)_text, (void *)_data );
+	Sys_LogPrintf( "system: 0x%lx, CPU type 0x%lx at %ld Hz, %ld bytes of RAM, %ld logical, VM attributes 0x%lx, Open Transport 0x%lx\n",
+		Sys_GestaltValue( gestaltSystemVersion ), Sys_GestaltValue( gestaltNativeCPUtype ),
+		Sys_GestaltValue( gestaltProcClkSpeed ), Sys_GestaltValue( gestaltPhysicalRAMSize ),
+		Sys_GestaltValue( gestaltLogicalRAMSize ), Sys_GestaltValue( gestaltVMAttr ),
+		Sys_GestaltValue( 'otvr' ) );
+
+	memset( &info, 0, sizeof( info ) );
+	info.processInfoLength = sizeof( info );
+	if ( GetCurrentProcess( &psn ) == noErr && GetProcessInformation( &psn, &info ) == noErr ) {
+		Sys_LogPrintf( "partition: %ld bytes, %ld free, largest block %ld, heap limit %p, stack near %p\n",
+			(long)info.processSize, (long)info.processFreeMem, (long)MaxBlock(), (void *)GetApplLimit(), (void *)&stackProbe );
+	}
+}
+
+/*
+==================
+Sys_StartBootLog
+
+Starts the boot log and gives it what the crash ring has so far.
+==================
+*/
+static void Sys_StartBootLog( void ) {
+	if ( !Sys_BootLogOpen( Sys_GetCwd() ) ) {
+		Sys_LogPrintf( "main: no boot log this run, so q3boot.log is an older run's\n" );
+		return;
+	}
+	retroLogBuffer[retroLogHead] = 0;	// the ring has not wrapped this early
+	Sys_BootLogWrite( retroLogBuffer );
+	Sys_LogSystemFacts();
+}
+
+/*
+==================
+Sys_Heartbeat
+
+A line every few seconds, so a log that ends says when the game stopped
+running and not only what it last printed, and gives a rough frame rate.
+==================
+*/
+#define HEARTBEAT_MSEC	5000
+static void Sys_Heartbeat( void ) {
+	static int	lastTime, frames;
+	int			now;
+
+	frames++;
+	now = Sys_Milliseconds();
+	if ( now - lastTime < HEARTBEAT_MSEC ) {
+		return;
+	}
+	Sys_LogPrintf( "heartbeat: state %i, %i frames in %i msec, %ld bytes free, largest block %ld\n",
+		cls.state, frames, now - lastTime, (long)FreeMem(), (long)MaxBlock() );
+	lastTime = now;
+	frames = 0;
+}
+
+/*
+==================
+Sys_MaskStartupSecrets
+
+Overwrites, in the NUL-terminated line, what follows "password" in any word
+naming a password cvar (rconpassword, g_password, sv_privatePassword, ...)
+up to the end of its console line with '*': "set" takes every remaining word
+as the value. Masking starts right after "password", not at the end of the
+word, because Cmd_TokenizeString also ends a word at a "/*" comment and, with
+signed chars, at Mac Roman bytes such as Option-Space (0xCA).
+Console lines end where Com_ParseCommandLine splits them, at a line break or
+a '+' outside quotes, until MAX_CONSOLE_LINES: it puts the rest of the
+command line in the last line, which is masked to its end (that can also
+mask commands after a line break there). Quotes and spaces are kept. The startup
+command line goes to q3boot.log and the crash report, which people attach
+to bug reports.
+==================
+*/
+static void Sys_MaskStartupSecrets( char *line ) {
+	char		*p;
+	char		*word;
+	qboolean	inQuote;
+	qboolean	masking;
+	int			lines;
+
+	inQuote = qfalse;
+	masking = qfalse;
+	lines = 1;
+	p = line;
+	while ( *p ) {
+		if ( lines < MAX_CONSOLE_LINES
+			&& ( *p == '\n' || *p == '\r' || ( *p == '+' && !inQuote ) ) ) {
+			lines++;
+			masking = qfalse;
+			p++;
+			continue;
+		}
+		if ( *p == '"' ) {
+			inQuote = !inQuote;
+			p++;
+			continue;
+		}
+		if ( (unsigned char)*p <= ' ' ) {
+			p++;
+			continue;
+		}
+		if ( masking ) {
+			*p++ = '*';
+			continue;
+		}
+		word = p;
+		while ( (unsigned char)*p > ' ' && *p != '"'
+			&& !( *p == '+' && !inQuote && lines < MAX_CONSOLE_LINES ) ) {
+			p++;
+		}
+		for ( ; word + 8 <= p ; word++ ) {
+			if ( !Q_stricmpn( word, "password", 8 ) ) {
+				masking = qtrue;
+				p = word + 8;
+				break;
+			}
+		}
+	}
+}
+
+/*
+==================
+Sys_ClipboardText
+
+The clipboard text the console and UI fields paste: its first line, as on
+win32 (which stops at CR, LF or backspace), at most MAX_STRING_CHARS - 1
+bytes, in a zone copy the caller frees.  NULL when that line is empty.
+==================
+*/
+static char *Sys_ClipboardText( const char *text, long length ) {
+	char	*copy;
+	long	i;
+
+	if ( length > MAX_STRING_CHARS - 1 ) {
+		length = MAX_STRING_CHARS - 1;
+	}
+	for ( i = 0 ; i < length ; i++ ) {
+		if ( text[i] == '\r' || text[i] == '\n' || text[i] == '\b' || !text[i] ) {
+			break;
+		}
+	}
+	if ( !i ) {
+		return NULL;
+	}
+	copy = Z_Malloc( i + 1 );
+	memcpy( copy, text, i );
+	copy[i] = 0;
+	return copy;
+}
+
+/*
+==================
+Sys_GetClipboardData
+
+Paste (#266): the Scrap Manager's TEXT.  It was a stub returning NULL, so
+Shift-Insert and Ctrl-V (Cmd-V, from DoKeyDown) pasted nothing.
+==================
+*/
+char *Sys_GetClipboardData( void ) {
+	Handle	text;
+	SInt32	offset;
+	long	length;
+	char	*copy;
+
+	text = NewHandle( 0 );
+	if ( !text ) {
+		return NULL;
+	}
+	copy = NULL;
+	length = GetScrap( text, kScrapFlavorTypeText, &offset );
+	if ( length > 0 ) {
+		// GetScrap sized the handle to the text.  Nothing before the copy
+		// can move it (Z_Malloc never calls the Memory Manager), so it is
+		// not locked: NewHandle, GetScrap and DisposeHandle are the only
+		// new imports (InterfaceLib 7.1 and later).
+		copy = Sys_ClipboardText( *text, length );
+	}
+	DisposeHandle( text );
+	return copy;
 }
 
 int main( int argc, char **argv ) {
@@ -1444,16 +1690,25 @@ int main( int argc, char **argv ) {
     const char *error;
     KeyMap keys;
 
-    // Before any output: the console window and its error messages need it.
+    // Before anything allocates.
+    MaxApplZone();
+    MoreMasters();
+
+    // The log next, so a launch that stops further on says where. Launches on
+    // a real G4 have frozen with the menu bar cleared and left nothing. The
+    // parameters can turn the log and the crash handler off again below.
+    Sys_LogPrintf("main: START\n");
+    Sys_StartBootLog();
+
+    // Before any output to the console window, or an error message.
     Sys_InitToolbox();
+    Sys_InstallCrashHandler();
 
     // Save each module's initialized data before any module code runs.
     error = VM_InitStaticModules( sys_staticModules, SYS_STATIC_MODULES );
     if ( error ) {
         return Sys_StartupError( error );
     }
-
-    Sys_LogPrintf("main: START\n");
 
     commandLine[0] = 0;
     commandLength = 0;
@@ -1517,7 +1772,19 @@ int main( int argc, char **argv ) {
             Sys_LogPrintf( "main: startup parameters read from %s\n", path );
         }
     }
-    Sys_LogPrintf( "main: command line: %s\n", commandLine );
+    {
+        static char logged[MAC_COMMAND_LINE_SIZE];
+
+        Q_strncpyz( logged, commandLine, sizeof( logged ) );
+        Sys_MaskStartupSecrets( logged );
+        Sys_LogPrintf( "main: command line: %s\n", logged );
+    }
+    if ( strstr( commandLine, "sys_bootlog 0" ) ) {
+        Sys_BootLogClose();
+    }
+    if ( strstr( commandLine, "sys_crashhandler 0" ) ) {
+        Sys_RemoveCrashHandler();
+    }
 
     // Note: Sys_Init() is called by Com_Init() after the cvar/zone systems
     // exist. Calling it here too (as this port once did) dereferenced the
@@ -1534,6 +1801,7 @@ int main( int argc, char **argv ) {
     Com_FlightRecord("main: Entering Com_Frame loop.\n");
     while ( 1 ) {
         Com_Frame();
+        Sys_Heartbeat();
     }
 
     return 0;

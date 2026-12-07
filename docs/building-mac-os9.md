@@ -5,7 +5,9 @@ application. The base game is the default; Team Arena is an explicit option.
 
 ## Linux/macOS host
 
-From the repository root:
+From the repository root (the scripts work from the repository root whatever
+directory they are started from, so `~/Quake-III-Arena/build_mac.sh` works
+too):
 
 ```sh
 ./setup_retro68.sh
@@ -26,12 +28,14 @@ rejects a PEF without the `Joy!peff` magic, `pwpc` architecture, and a
 plausible size. No game data is needed.
 
 Every build writes the same launchable application in host-independent
-containers:
+containers. There is no `Quake3.dsk`: Retro68's Rez sizes that image as the
+forks plus 20 KB, rounded up to 800 KB, and ignores `hfs_write` errors
+(`ResourceFiles/ResourceFile.cc`), so a larger application could come out
+truncated, and nothing used it.
 
 | Output | Contents |
 | --- | --- |
 | `build_mac/Quake3.bin` | MacBinary; decode on the Mac or copy into an emulator |
-| `build_mac/Quake3.dsk` | HFS disk image holding the application; mount it in an emulator |
 | `build_mac/Quake3.ad` + `build_mac/%Quake3.ad` | AppleDouble data fork + resource fork/Finder info pair, as `genisoimage -hfs -double` reads it |
 
 A Team Arena build adds the same set for `Quake3_TeamArena`. Rez cannot set
@@ -44,14 +48,17 @@ Re-check a build with:
 
 ```sh
 python3 mac_app.py verify --pef build_mac/Quake3.pef \
-    build_mac/Quake3.bin build_mac/Quake3.dsk build_mac/%Quake3.ad
+    build_mac/Quake3.bin build_mac/%Quake3.ad
 ```
 
 Next to the PEF, `build_mac/Quake3.manifest.txt` records its SHA-256 and the
 toolchain that built it; see [Pinned toolchain inputs](#pinned-toolchain-inputs).
+The script stops unless the manifest's `pef_sha256` is the PEF's.
 
 Building needs Retro68 (compiler, MakePEF, Rez and its `RIncludes`), CMake
-3.12 or newer, and Python 3.
+3.12 or newer, make, and Python 3 (`build_mac.ps1`: CMake and Python). Package
+mode also needs genisoimage or mkisofs (or hdiutil on macOS). The scripts
+check for these before they start.
 
 ## Pinned toolchain inputs
 
@@ -60,18 +67,26 @@ build the toolchain from (issue #227): Retro68 commit `83b9c8d2c5` (GCC 12.2.0)
 and its `multiversal` submodule, and the SHA-256 of the MPW
 (`MPW_fully_updated.sit`) and OpenGL SDK 1.2 (`OpenGL_SDK_1.2.sit`) archives.
 
-- A fresh setup clones Retro68, checks out the pinned commit and its
-  submodules, and stops unless `git submodule status --recursive` lists
-  exactly the pinned submodule commits.
-- An existing `tools/Retro68-src` is never pulled or switched. If it is at
-  another commit or is not a git checkout, setup stops before anything
-  changes. To build the pinned toolchain, move `tools/Retro68-src`,
-  `tools/Retro68-build` and `tools/Retro68-work` aside and run setup again.
+- A fresh setup clones Retro68 into `tools/Retro68-src.partial`, checks out
+  the pinned commit and its submodules, and renames the clone to
+  `tools/Retro68-src` only if `git submodule status --recursive` lists exactly
+  the pinned submodule commits. Otherwise it removes the partial clone and
+  stops.
+- An existing `tools/Retro68-src` is never pulled, switched or updated, its
+  submodules included. If it is at another commit, is not a git checkout, or
+  has a submodule that is missing, at another commit or in conflict, setup
+  stops before anything changes (`setup_retro68.ps1` also before it accepts
+  an installed toolchain or builds unar). To build the pinned toolchain, move
+  `tools/Retro68-src`, `tools/Retro68-build` and `tools/Retro68-work` aside
+  and run setup again.
 - Setup looks for each archive in `tools/`, then at the repository root, and
   otherwise downloads it to `tools/<name>.part`. It extracts neither archive
-  until both match their pinned SHA-256. A local copy that does not match
-  (truncated, damaged or another file) is reported and left in place; a
-  download that does not match is discarded.
+  until both match their pinned SHA-256, and hashes each again right before
+  extracting it. A local copy that does not match (truncated, damaged, empty
+  or another file) is reported and left in place; a download that does not
+  match is discarded.
+- On Windows without `unar`, `setup_retro68.ps1` builds it from XADMaster and
+  universal-detector at pinned commits.
 
 To move to another Retro68 commit, change `RETRO68_COMMIT` and every
 `RETRO68_SUBMODULE` line together, then rebuild the toolchain.
@@ -96,9 +111,58 @@ none. `retro68_pinned=no` means they are not the ones `retro68-versions.txt`
 pins. `static_modules_ldscript_sha256` is the hash of the linker script the
 configure generates from the toolchain's default script to bracket the game
 modules (issue #457). The manifest holds no dates or paths, so it changes only
-with the PEF or the toolchain. The PEF itself embeds the source directory
-(`assert()` messages carry `__FILE__`), so the same source built in another
-directory has another `pef_sha256`.
+with the PEF or the toolchain.
+
+## Reproducible builds
+
+The same commit, built with the same toolchain and the same
+`SOURCE_DATE_EPOCH`, gives byte-identical `<name>.pef`, `<name>.bin`,
+`<name>.ad` and `%<name>.ad` files, and the same `pef_sha256`, in any checkout
+directory and at any time (issue #405). Package mode's
+`Quake3_Install.img.bin` is byte-identical too when it is made with
+genisoimage or mkisofs from the same game data.
+
+`build_mac.sh` and `build_mac.ps1` set `SOURCE_DATE_EPOCH` to the time of the
+last commit (`git log -1 --format=%ct`) when it is unset or empty and the
+repository root is a git checkout, and print the value they use. Every build
+of a commit is therefore reproducible by default. Uncommitted changes do not
+change the value. To use another time, set it yourself:
+
+```sh
+SOURCE_DATE_EPOCH=1767225600 ./build_mac.sh
+```
+
+- `cmake/Quake3PrefixMap.cmake` compiles with
+  `-ffile-prefix-map=<source tree>=.`, so `__FILE__` (in `assert()` messages)
+  and debug information name `./code/...` instead of the checkout directory.
+- GCC takes `__DATE__` (the version string and the `gamedate` cvar) from
+  `SOURCE_DATE_EPOCH`.
+- Rez stamps the MacBinary dates with the time it runs, whatever
+  `SOURCE_DATE_EPOCH` says. `mac_app.py finalize` writes `SOURCE_DATE_EPOCH`
+  over them. The AppleDouble pair holds no dates.
+- In package mode, `mac_app.py set-dates` sets the modification time of
+  everything in `release_mac/content` to `SOURCE_DATE_EPOCH`, genisoimage runs
+  with `TZ=UTC`, and `mac_app.py set-dates` then writes `SOURCE_DATE_EPOCH`
+  over the dates genisoimage stamped with the time it ran: the HFS volume
+  dates (both master directory blocks), folder and file dates, and the ISO
+  9660 volume descriptor dates. It also zeroes the free space of the HFS
+  catalog's leaf nodes, where genisoimage leaves stale records, and each
+  fork's slack (its logical end to the end of its last allocation block).
+  With the retail 457 MB `pak0.pk3` the allocation blocks are 8 KB, and
+  genisoimage leaves uninitialized memory there. No ISO 9660 extent lies in
+  that slack.
+  `ndif_image.py` writes its MacBinary dates from `SOURCE_DATE_EPOCH` too.
+  Images made with hdiutil (HFS+) are not normalized.
+
+Without `SOURCE_DATE_EPOCH` (no git, or a source tree without `.git`), the
+dates are those of the build, and builds made on different days also differ
+in `__DATE__`.
+
+`tests/run_reproducible_build_tests.sh` checks the prefix map. With
+genisoimage or mkisofs installed, it compares two install images made a second
+apart from a 200 MB sparse `pak0.pk3`, so the allocation blocks are larger
+than 2 KB, as with the retail data. When Rez is installed, it also compares
+two Rez and `finalize` runs made in different directories and time zones.
 
 ## Checking and rebuilding the toolchain
 
@@ -217,10 +281,35 @@ also requires `missionpack\pak0.pk3`. The old demo fallback was removed because
 it placed `demoq3` data under `baseq3` and produced an application that could
 not load `default.cfg`.
 
+Every `pak*.pk3` beside the `pak0.pk3` goes into the image, so keep exactly one
+`baseq3` (and `missionpack`) folder with a `pak0.pk3` under the data root:
+packaging stops and lists them if it finds more than one. The data root is the
+repository tree, or the directory given with `--data=DIR`. When `pak1.pk3` is
+missing, the point release paks are downloaded from ioquake3's
+`quake3-latest-pk3s.zip`, and packaging stops if the zip's SHA-256 is not the
+one pinned in both scripts, or if the download fails. With `--offline` nothing
+is downloaded, and packaging stops instead if the point release paks are not
+already there.
+
+Before the image is made, `pak_identity.py` checks the staged paks: `baseq3`
+must hold exactly id's `pak0.pk3` to `pak8.pk3`, and `missionpack` exactly
+`pak0.pk3` to `pak3.pk3`, each with the header checksum the engine itself
+computes and recognises (`FS_IdPakGame` in `code/qcommon/files.c`). A demo
+pak, a pak from another release, an edited or renamed pak, a missing one and
+any extra `pak*.pk3` stop packaging. Retail copies from the CD, GOG or Steam
+carry the same paks. `python3 pak_identity.py checksum PAK...` prints a pak's
+checksum.
+
 With data present under the repository tree, package with:
 
 ```sh
 ./build_mac.sh package --base-only
+```
+
+or, for data elsewhere and no network:
+
+```sh
+./build_mac.sh package --base-only --data=/path/to/quake3 --offline
 ```
 
 or:
@@ -241,11 +330,31 @@ requires an HFS-capable `genisoimage`, `mkisofs`, or `hdiutil`. Missing image
 tools are fatal: an ordinary ZIP does not preserve a usable Classic Mac
 resource fork.
 
-Asset discovery is still provisional: it selects the first matching retail
-tree and remote update inputs are not pinned by digest. Do not publish an
-artifact until [#22](https://github.com/jm2/Quake-III-Arena/issues/22) and
-[#23](https://github.com/jm2/Quake-III-Arena/issues/23) are resolved and the
-mounted image boots on Mac OS 9.
+Package mode writes to `release_mac/`:
+
+| Output | Contents |
+| --- | --- |
+| `Quake3_Install.img.bin` | The install image, a Disk Copy read/write image in MacBinary |
+| `Quake3.bin` (and `Quake3_TeamArena.bin`) | The bare application, for redeploying after a rebuild |
+| `Quake3.manifest.txt` (and Team Arena's) | The PEF's SHA-256 and toolchain, as in `build_mac/` |
+
+Disk Copy 6.3.3, which Mac OS 9 includes, mounts only its own formats. It
+refuses a bare HFS or HFS/ISO hybrid volume whatever the file's type: `rohd`
+gives -39, `dImg` gives -8819, and type `iso ` is not even offered. Its
+creator is `ddsk`, not `dCpy`. `ndif_image.py` leaves the volume unchanged as
+the data fork and adds the `bcem` resource that describes it as a read/write
+NDIF image, typed `dimg`/`ddsk`. Its layout was read back from images Disk
+Copy 6.3.3 made, and the docstring lists it. Under ClassicMac, double-clicking
+the wrapped image mounted it with the stock Disk Copy. That test used Enemy
+Territory's 279 MB image, built the same way as this one. Copying the folder
+off it gave identical files, and the game ran from the copy. The old images
+needed Toast.
+
+Packaging refuses more than one candidate retail tree, pins the point release
+download by SHA-256 and checks every pak against id's retail checksums. Do not
+publish an artifact until
+[#23](https://github.com/jm2/Quake-III-Arena/issues/23) is resolved and the
+mounted image boots on Mac OS 9 hardware.
 
 ## Startup parameters
 
@@ -271,9 +380,10 @@ applications read their startup parameters from one of two places:
   line replaces the file for this launch only. Press Return to start with no
   parameters.
 
-Use these to set `CVAR_INIT` cvars such as `fs_game`, `com_hunkMegs` and
-`com_zoneMegs`, to turn on the experimental sound backend with
-`+set s_initsound 1`, or to start in `safe` mode. Safe mode skips
+Use these to set cvars that take effect at startup, such as `fs_game` and
+`com_hunkMegs`, to turn on the experimental sound backend with
+`+set s_initsound 1`, or to start in `safe` mode. `com_zoneMegs` cannot be set:
+the zone is allocated before any startup setting is applied. Safe mode skips
 `q3config.cfg`, which is the way back after an archived setting stops the game
 from starting. As on other platforms' command lines, the parameters can be
 at most 1023 bytes once line endings are folded. A longer file or line stops
@@ -288,6 +398,11 @@ The console window stays closed unless something needs it: the Shift prompt,
 an error, or `+set viewlog 1`, which shows the engine's log in it. The log is
 kept in memory either way. It is written to `retro68_console.txt` at quit and
 when Cmd-D is pressed, and to `retro68_console_crash.txt` after a fatal error.
+`q3boot.log` gets every line as it happens, and survives a freeze.
+
+[target-run.md](target-run.md) is the checklist for a run on a real Mac: the
+install layout, the logs, a test for each subsystem in turn, and how to read a
+crash.
 
 ## Current validation level
 
