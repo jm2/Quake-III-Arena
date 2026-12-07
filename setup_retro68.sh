@@ -167,7 +167,7 @@ checked_out_submodules() {
 }
 pinned_submodules() {
     local pin
-    for pin in "${RETRO68_SUBMODULES[@]}"; do
+    for pin in ${RETRO68_SUBMODULES[@]+"${RETRO68_SUBMODULES[@]}"}; do
         echo " ${pin#* } ${pin%% *}"
     done | LC_ALL=C sort
 }
