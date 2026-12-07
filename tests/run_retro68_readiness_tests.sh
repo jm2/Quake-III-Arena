@@ -155,10 +155,11 @@ check() {
 }
 
 # run_check [ARG...]: check_retro68.sh with $Q3_CHECK_ENV (VAR=value words).
+# ${a[@]+"${a[@]}"}: bash 3.2 (macOS) treats an empty array as unset under set -u.
 Q3_CHECK_ENV=()
 run_check() {
     Q3_STATUS=0
-    env TMPDIR="$Q3_CHECK_TMP" "${Q3_CHECK_ENV[@]}" \
+    env TMPDIR="$Q3_CHECK_TMP" ${Q3_CHECK_ENV[@]+"${Q3_CHECK_ENV[@]}"} \
         bash "$Q3_TEST_ROOT/check_retro68.sh" "$@" > "$Q3_OUT" 2>&1 || Q3_STATUS=$?
 }
 
@@ -456,7 +457,7 @@ run_check_in_tmp() {
     local tmp="$1"
     shift
     Q3_STATUS=0
-    env TMPDIR="$tmp" "${Q3_CHECK_ENV[@]}" \
+    env TMPDIR="$tmp" ${Q3_CHECK_ENV[@]+"${Q3_CHECK_ENV[@]}"} \
         bash "$Q3_TEST_ROOT/check_retro68.sh" "$@" > "$Q3_OUT" 2>&1 || Q3_STATUS=$?
 }
 run_check_in_tmp "$Q3_TMP_MISSING" "$TC"
@@ -731,7 +732,7 @@ for Q3_MODE in wrong none; do
     echo "$Q3_MODE" > "$ROOT/manifest.mode"
     run_build "$ROOT"
     expect "build_mac.sh stops when the manifest's pef_sha256 is $Q3_MODE" 1 \
-        "Quake3.manifest.txt records pef_sha256=$(case "$Q3_MODE" in wrong) echo 0000;; none) echo "(none)";; esac)" \
+        "Quake3.manifest.txt records pef_sha256=$(case "$Q3_MODE" in (wrong) echo 0000;; (none) echo "(none)";; esac)" \
         "but Quake3.pef has SHA-256 $(q3_sha256 "$ROOT/build_mac/Quake3.pef")"
 done
 
@@ -1101,8 +1102,8 @@ for Q3_KIND in missing other conflict; do
     run_setup "$ROOT"
     expect "setup_retro68.sh stops on an existing checkout with a $Q3_KIND submodule" 1 \
         "are not the ones retro68-versions.txt pins" "Nothing was changed" \
-        "$(case "$Q3_KIND" in missing) echo "-${Q3_PIN_SUBMODULES#* }";;
-            other) echo "+$Q3_UPSTREAM_SUB";; conflict) echo "U${Q3_PIN_SUBMODULES#* }";; esac)"
+        "$(case "$Q3_KIND" in (missing) echo "-${Q3_PIN_SUBMODULES#* }";;
+            (other) echo "+$Q3_UPSTREAM_SUB";; (conflict) echo "U${Q3_PIN_SUBMODULES#* }";; esac)"
     check "setup_retro68.sh did not update a $Q3_KIND submodule" submodule_left_alone "$ROOT"
     check "setup_retro68.sh extracted, built and moved nothing for a $Q3_KIND submodule" \
         rejected_before_extraction "$ROOT"
@@ -1774,7 +1775,7 @@ EOF
         echo "$Q3_MODE" > "$ROOT/manifest.mode"
         run_ps_build "$ROOT"
         expect "build_mac.ps1 stops when the manifest's pef_sha256 is $Q3_MODE" 1 \
-            "Quake3.manifest.txt records pef_sha256=$(case "$Q3_MODE" in wrong) echo 0000;; none) echo "(none)";; esac)" \
+            "Quake3.manifest.txt records pef_sha256=$(case "$Q3_MODE" in (wrong) echo 0000;; (none) echo "(none)";; esac)" \
             "but Quake3.pef has SHA-256 $(q3_sha256 "$ROOT/build_mac/Quake3.pef")"
     done
     make_ps_build_root "$ROOT"
