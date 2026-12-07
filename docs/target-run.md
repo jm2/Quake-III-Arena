@@ -86,10 +86,24 @@ log off, if it is ever in doubt. It takes effect once the parameters are read, a
 the log starts before them, so the last launch's log still moves to
 `q3boot.prev.log`.
 
+### A freeze at launch
+
+A Mac mini G4 has frozen at launch, with the menu bar cleared, after an earlier run
+had quit. The cause is not known. Note whether the pointer still moves, and copy
+both logs before launching again. In builds with #579, `q3boot.log` shows how far
+the frozen launch got:
+
+| `q3boot.log` | The launch stopped |
+| --- | --- |
+| Still the last run's | Before the log opened, or while it opened |
+| Blank | While the log was being filled |
+| Ends at a `main:` line | In that step, or after it |
+
 ## Stages
 
-Each stage adds one subsystem that has never run on this build, so a failure
-says where to look. Put the lines in `MacQuake3Parms.txt` and launch. Holding
+Each stage adds one subsystem, so a failure says where to look. A G4 has run
+fullscreen, the mouse and keyboard, and the menus. Sound and the network have only
+run under ClassicMac. Put the lines in `MacQuake3Parms.txt` and launch. Holding
 Shift at launch types them instead, for one launch, and ignores the file.
 
 Commands typed at the console in a game need a leading `/`: as in retail, plain
@@ -248,6 +262,7 @@ a fault on another stack, at interrupt time, reads the same.
 | The Finder will not launch it | The library it names, or Get Info's memory |
 | `Couldn't load default.cfg` | `pak0.pk3` is the demo's, or `baseq3` is not beside the application |
 | `video memory` error | 256 colors, or no accelerated renderer for the desktop |
+| Freeze at launch, menu bar cleared | [A freeze at launch](#a-freeze-at-launch) |
 | Freeze, no alert | The end of `q3boot.prev.log` after one restart. Copy it before launching again |
 | Machine resets or bombs, no `*** CRASH` | The fault was somewhere the handler cannot run. Try MacsBug |
 | Freeze just after `*** CRASH` | A fault at interrupt time, in sound or networking, where the report cannot finish. Whatever it wrote before stopping is in the log |
@@ -271,7 +286,7 @@ wrapper. An HFS volume can be filled, and its logs read back, with `hfsutils`.
 
 | Seen there | What it means |
 | --- | --- |
-| Green cinematics, or everything green with `r_texturebits 32` | [ClassicMac #40](https://github.com/amcchord/ClassicMac/issues/40): the retail demo does the same. The port passes the right data |
+| Green cinematics, or everything green with `r_texturebits 32` | [ClassicMac #40](https://github.com/amcchord/ClassicMac/issues/40), fixed in its 5.3.0, which has not been tried with the port. The retail demo does the same |
 | `r_fullscreen 0` starts fullscreen | The first accelerated `aglChoosePixelFormat` of a launch fails, and the fallback sets `r_fullscreen 1` and 16 bits, which reach `q3config.cfg`. Set `r_fullscreen 0` and `vid_restart` for a window. Not known whether a real card does this |
 | `r_colorbits 32` ends up 16-bit | The same failure and fallback |
 

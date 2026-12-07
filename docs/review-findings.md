@@ -1,5 +1,8 @@
 # Repository review findings
 
+> **Historical snapshot** of the 2026-07-28 review. [task.md](task.md) has the
+> current status.
+
 Review date: 2026-07-28
 Baseline: `abe5028` on `jm2/Quake-III-Arena:master`
 

@@ -2,8 +2,9 @@
 
 > **Historical snapshot.** This plan records an earlier bring-up state and
 > contains conclusions that later commits or the 2026-07-28 review superseded.
-> Use [`docs/task.md`](docs/task.md) as the authoritative continuation ledger
-> and [`docs/review-findings.md`](docs/review-findings.md) for current findings.
+> The startup problem it was written for is fixed, and the game runs on a real
+> G4. Use [`docs/task.md`](docs/task.md) for current status and next steps, and
+> [`docs/target-run.md`](docs/target-run.md) for running it on Mac OS 9.
 
 This plan synthesizes a holistic review of the current tree against its stated goal:
 **build Q3 1.32c (with modern CVE fixes) for Mac OS 9 using the Retro68 cross
