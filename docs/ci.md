@@ -417,9 +417,10 @@ reviews are throttled, the PR's one original bot review is enough. If even that
 was blocked, a fresh reviewer agent that did not write the change reviews it
 first, and the PR merges once that review comes back clean.
 
-The user has deferred retail-content and Mac OS 9 live testing to a follow-up
-session. Host-tested fixes may merge with those limitations recorded; do not
-mark the outstanding target acceptance checks complete.
+Retail-content and Mac OS 9 testing happen outside CI, under ClassicMac and on a
+G4; [task.md](task.md) has the results. Host-tested fixes may merge with those
+limitations recorded; do not mark the outstanding target acceptance checks
+complete.
 Host-tool-only changes do not require unrelated engine or target tests unless
 their issue's acceptance criteria specify them.
 

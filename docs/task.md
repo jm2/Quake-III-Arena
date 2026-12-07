@@ -1,6 +1,6 @@
 # Quake III Arena Mac OS 9 burndown ledger
 
-Last updated: 2026-11-06
+Last updated: 2026-12-07
 
 This is the authoritative continuation ledger. It lists every tracked GitHub
 issue exactly once as a checkbox entry, grouped into burndown sections that
@@ -40,30 +40,32 @@ and its evidence links, is archived unchanged in
 - Behavior changes to retail-content handling must be checked against real
   data where it is available locally (never committed), or against the
   original `dbe4ddb` code in a differential host test.
-- The paused hardening PRs (#171, #184–#196, #211–#219) are not merged until
-  they are re-scoped against this order. Their issues keep their entries
-  below.
+- The paused September hardening PRs (#171, #184–#196, #211–#219) are closed,
+  unmerged. Their issues keep their entries below.
 - A checkbox is ticked when its issue closes. Entry titles omit bracketed
   prefixes such as `[security]`; the severity carries that information.
 
 ## Current evidence
 
-- Last Mac OS 9 run: 2026-11-06, on Mac OS 9.2.2 under ClassicMac with retail
-  data. Every stage of [target-run.md](target-run.md) passed there. No run on
-  real hardware yet.
-- `master` at `a7b4e47` cross-builds with Retro68 (GCC 12.2.0, Retro68 `83b9c8d2c5`)
-  as launchable Classic applications (#226): `Quake3.pef` 3,809,245 bytes and
-  `Quake3_TeamArena.pef` 3,966,307 bytes, both `Joy!peff`/`pwpc`, 0 compiler
-  warnings (2026-09-24). The maintainer's toolchain was rebuilt natively for
-  Fedora 44 on 2026-09-23 and needs no library shim; #269 (readiness accepting
-  a toolchain that cannot run) was fixed after that build by PR #386.
-- All 162 host regression runners pass with GCC 16.2.1 and Clang 22.1.8 at
-  `a7b4e47` (2026-09-24). CI runs them in four shards per compiler (#279), and
-  since #335 (#224) it also runs every runner on 32-bit big-endian PowerPC
-  Linux under qemu-user with AddressSanitizer and UndefinedBehaviorSanitizer.
-- ClassicMac passes the accelerated-renderer check. It can't show a real card's
-  quirks, Rage Pro paths, real speed, or whether the boot log survives a power
-  cut, so those still need hardware.
+- Last run on real hardware: 2026-12-06, on a Mac mini G4 (1.33 GHz, Radeon 9200,
+  Mac OS 9.2.2). The base game at `f666329b` worked, with sound off. An -O0 build
+  ran at 70–80 fps at 640x480 there on 2026-11-06, and Team Arena ran too. The
+  optimized build's speed has not been measured.
+- **The G4 can freeze at launch**, with the menu bar cleared, after an earlier run
+  has quit. The cause is unknown. It needs neither sound nor a parameters file,
+  leaves no log, and has not been reproduced under ClassicMac. Since #579 the log starts at
+  the top of `main`, so the next freeze should show
+  [how far it got](target-run.md#a-freeze-at-launch).
+- Under ClassicMac (Mac OS 9.2.2, retail data), every stage of
+  [target-run.md](target-run.md) passed on 2026-11-06. On 2026-12-06,
+  `bdcae420` (with #580) launched twice in a row, and #581's build played two short
+  bot matches. ClassicMac can't show a real card's quirks, Rage Pro paths, real
+  speed, or whether the boot log survives a power cut.
+- `master` at `880fb833` cross-builds with Retro68 (GCC 12.2.0, Retro68
+  `83b9c8d2c5`): `Quake3.pef` 3,150,199 bytes and `Quake3_TeamArena.pef` 3,383,881
+  bytes. There are two compiler warnings, `-Wstringop-overflow` in `R_LerpTag`.
+- All CI checks pass at `880fb833`. They run the 265 host regression runners with
+  GCC and Clang, and on 32-bit big-endian PowerPC Linux.
 
 ## B0 — Process and CI unblock
 
@@ -77,21 +79,21 @@ Land these first: every later PR depends on a CI run that finishes and a ledger 
 
 ## B1 — Regressions and runtime bugs to clear before the first target run
 
-Each original entry blocked or corrupted a normal base-game session. Their host-side fixes are merged; the entries still open wait on the first target run.
+Each original entry blocked or corrupted a normal base-game session. Their fixes are merged; the entries still open wait on a Mac OS 9 run that shows each one.
 
 - [x] [#270 — SV_GentityNum bound faults the server on botlib passent -1 traces during map load](https://github.com/jm2/Quake-III-Arena/issues/270) — **critical**; server faults on botlib passent -1 traces while loading maps with suspended items; PR #285 merged.
 - [x] [#243 — BSP reference preflight rejects retail q3dm17 (flare surfaces with fogNum 0 and no fogs)](https://github.com/jm2/Quake-III-Arena/issues/243) — **critical**; retail q3dm17 rejected by both BSP loaders; PR #284 merged.
-- [ ] [#233 — Monolithic link aliases botlib g_gametype/bot_developer onto the game's vmCvar_t globals](https://github.com/jm2/Quake-III-Arena/issues/233) — **high**; static link aliases botlib ints onto game vmCvar_t globals; gametype rules corrupt; PR #287 merged; needs target test.
+- [ ] [#233 — Monolithic link aliases botlib g_gametype/bot_developer onto the game's vmCvar_t globals](https://github.com/jm2/Quake-III-Arena/issues/233) — **high**; static link aliases botlib ints onto game vmCvar_t globals; PR #287 merged; needs target test: bots in Tournament, single player, TDM and CTF, with a `map_restart`.
 - [x] [#246 — Unsigned char match-variable offsets make SV_GameBotMatch drop the server on PPC](https://github.com/jm2/Quake-III-Arena/issues/246) — **high**; unsigned char match offsets drop the server on PPC; PR #286 merged.
 - [x] [#223 — Retro68 target compiles with unsigned char, diverging from retail 1.32c and all host tests](https://github.com/jm2/Quake-III-Arena/issues/223) — **medium**; target char signedness differs from retail and every host test; PR #286 merged.
 - [x] [#244 — MD3 frame-bounds check rejects all stock tag-only weapon hand models](https://github.com/jm2/Quake-III-Arena/issues/244) — **high**; stock weapon hand models rejected; PR #282 merged.
 - [x] [#245 — Bot synonym replacement can no longer lengthen text, and chat word matching changed](https://github.com/jm2/Quake-III-Arena/issues/245) — **high**; bots stop understanding lengthening synonyms and some chat; PR #294 merged.
-- [ ] [#237 — QVM libc shim bg_lib.c replaces libc rand/atof/memmove/qsort in the native executable](https://github.com/jm2/Quake-III-Arena/issues/237) — **medium**; bg_lib.c replaces libc rand/atof/memmove/qsort; PR #280 merged; needs target test.
-- [ ] [#256 — Modifier keys only register when another OS event arrives (Ctrl-fire/Shift-run latch)](https://github.com/jm2/Quake-III-Arena/issues/256) — **high**; Ctrl/Shift/Alt only noticed on unrelated events; PR #281 merged; needs target test.
+- [ ] [#237 — QVM libc shim bg_lib.c replaces libc rand/atof/memmove/qsort in the native executable](https://github.com/jm2/Quake-III-Arena/issues/237) — **medium**; bg_lib.c replaces libc rand/atof/memmove/qsort; PR #280 merged; needs target test: a noise shader animates.
+- [x] [#256 — Modifier keys only register when another OS event arrives (Ctrl-fire/Shift-run latch)](https://github.com/jm2/Quake-III-Arena/issues/256) — **high**; Ctrl/Shift/Alt only noticed on unrelated events; PR #281 merged.
 - [x] [#240 — Info_SetValueForKey_Big rejects values of 1024+ chars, dropping pure pak lists from systeminfo](https://github.com/jm2/Quake-III-Arena/issues/240) — **medium**; pure pak lists of 1024+ chars dropped from systeminfo; PR #289 merged.
-- [ ] [#236 — glconfig_t layout change breaks retail 1.32c cgame/UI QVMs](https://github.com/jm2/Quake-III-Arena/issues/236) — **high**; glconfig_t layout break for retail cgame/UI QVMs; PR #295 merged; needs target test.
-- [ ] [#248 — Interpreter traps on shifts >= 32 break retail cgame QVM scoreboards with clients >= 32](https://github.com/jm2/Quake-III-Arena/issues/248) — **medium**; interpreter traps on shifts that retail QVMs rely on; PR #293 merged; needs target test.
-- [ ] [#247 — RoQ codebook rule truncates retail idlogo.RoQ, and VQ decode is ~5x slower](https://github.com/jm2/Quake-III-Arena/issues/247) — **medium**; retail idlogo.RoQ truncated (latent behind #14); decode ~5x slower; PR #304 merged; needs target test.
+- [ ] [#236 — glconfig_t layout change breaks retail 1.32c cgame/UI QVMs](https://github.com/jm2/Quake-III-Arena/issues/236) — **high**; glconfig_t layout break for retail cgame/UI QVMs; PR #295 merged; needs target test: a retail cgame QVM's HUD.
+- [ ] [#248 — Interpreter traps on shifts >= 32 break retail cgame QVM scoreboards with clients >= 32](https://github.com/jm2/Quake-III-Arena/issues/248) — **medium**; interpreter traps on shifts that retail QVMs rely on; PR #293 merged; needs target test: a retail cgame QVM's scoreboard with client 32 or above.
+- [x] [#247 — RoQ codebook rule truncates retail idlogo.RoQ, and VQ decode is ~5x slower](https://github.com/jm2/Quake-III-Arena/issues/247) — **medium**; retail idlogo.RoQ truncated (latent behind #14); decode ~5x slower; PR #304 merged.
 - [x] [#252 — Botlib disables bots on level-item pool exhaustion and drops zero-cost goal routes](https://github.com/jm2/Quake-III-Arena/issues/252) — **low**; botlib fails closed on pool exhaustion and zero-cost routes; PR #305 merged.
 - [x] [#242 — trap_BotMutateGoalFuzzyLogic passes a float without PASSFLOAT](https://github.com/jm2/Quake-III-Arena/issues/242) — **low**; missing PASSFLOAT on one botlib trap; PR #288 merged.
 - [x] [#241 — Monolithic cgame compiles the non-retail cg_particles.c instead of the 1.32 particle code](https://github.com/jm2/Quake-III-Arena/issues/241) — **low**; non-retail particle code compiled into cgame; PR #292 merged.
@@ -100,42 +102,46 @@ Each original entry blocked or corrupted a normal base-game session. Their host-
 - [x] [#363 — vote/teamvote test msg[1] instead of msg[0]: 'vote Y', 'vote Yes' and 'vote 1' count as no](https://github.com/jm2/Quake-III-Arena/issues/363) — **low**; `vote Y` and `vote 1` counted as no; a retail 1.32c behavior bug whose reads stay in bounds; PR #365 merged.
 - [x] [#375 — q3_ui Team Orders menu never lists bots (bk001204 resets playerTeam in the loop)](https://github.com/jm2/Quake-III-Arena/issues/375) — **low**; the base q3_ui Team Orders menu lists no bot teammates; ioquake3 has the fix; PR #381 merged.
 - [x] [#382 — q3_ui Team Orders: clicking a list's last pixel row selects one past the end (NULL format / botNames overrun)](https://github.com/jm2/Quake-III-Arena/issues/382) — **low**; a click on a Team Orders list's last pixel row selects one past the end (`NULL` format string; `botNames` overrun once #375 is fixed); PR #381 merged.
+- [x] [#453 — Configstrings with a double quote are reparsed differently by retail clients' cs/bcs transport (worldspawn message/music, vote strings)](https://github.com/jm2/Quake-III-Arena/issues/453) — **medium**; configstrings with a double quote reach retail clients changed; PR #460 merged.
+- [x] [#457 — Statically linked modules keep globals and alloc pools across VM restarts; retail QVM reload started each module fresh](https://github.com/jm2/Quake-III-Arena/issues/457) — **medium**; statically linked modules kept their globals across VM restarts; PR #462 merged.
+- [x] [#461 — target_location_linkup and CS_BOTINFO write configstrings past their reserved ranges](https://github.com/jm2/Quake-III-Arena/issues/461) — **low**; two configstring ranges written past their end; PR #464 merged.
+- [x] [#463 — CalculateRanks clears numteamVotingClients[0..3] of an int[2], zeroing level.spawning and numSpawnVars](https://github.com/jm2/Quake-III-Arena/issues/463) — **medium**; `CalculateRanks` writes two ints past an array; PR #465 merged.
 
 ## B2 — Build, toolchain and packaging
 
 A launchable application must come out of every build, from a pinned toolchain, before release packaging work.
 
 - [x] [#226 — Default build produces a non-launchable PEF; resources are only compiled in package mode](https://github.com/jm2/Quake-III-Arena/issues/226) — **medium**; default build output is a bare PEF; resources only in package mode; PR #297 merged.
-- [ ] [#225 — Packaging on a macOS host fails because Rez output lives in the resource fork](https://github.com/jm2/Quake-III-Arena/issues/225) — **medium**; macOS-host packaging reads the empty data fork; PR #297 merged; the macOS `hdiutil` packaging run remains.
+- [ ] [#225 — Packaging on a macOS host fails because Rez output lives in the resource fork](https://github.com/jm2/Quake-III-Arena/issues/225) — **medium**; macOS-host packaging reads the empty data fork; PRs #297 and #522 merged; the macOS `hdiutil` packaging run remains.
 - [x] [#269 — Toolchain readiness accepts binaries that cannot run, and setup cannot repair them](https://github.com/jm2/Quake-III-Arena/issues/269) — **medium**; readiness accepts a toolchain that cannot run; PR #386 merged.
 - [x] [#227 — Retro68 toolchain and Apple SDK inputs are unpinned and unverified](https://github.com/jm2/Quake-III-Arena/issues/227) — **medium**; Retro68 and SDK inputs unpinned; PR #402 merged.
 - [x] [#1 — Build scripts accept incomplete Retro68 toolchain and fail on missing prepared OpenGL headers](https://github.com/jm2/Quake-III-Arena/issues/1) — **high**; readiness does not check prepared OpenGL SDK files.
-- [ ] [#230 — Minimum SIZE partition leaves ~5 MB headroom; enabling sound can corrupt memory](https://github.com/jm2/Quake-III-Arena/issues/230) — **medium**; SIZE partition headroom about 5 MB; sound pool unchecked.
-- [ ] [#8 — Demo packaging fallback produces an unusable directory/layout](https://github.com/jm2/Quake-III-Arena/issues/8) — **high**; retail data required; demo fallback removed.
-- [ ] [#22 — Packaging selects unverified assets and unpinned downloads](https://github.com/jm2/Quake-III-Arena/issues/22) — **high**; asset provenance and pinned downloads.
-- [ ] [#23 — Packaging can report success without a complete Classic application](https://github.com/jm2/Quake-III-Arena/issues/23) — **high**; mounted-image resource and Finder validation.
-- [ ] [#2 — Disabled Team Arena builds still validate and package stale binaries](https://github.com/jm2/Quake-III-Arena/issues/2) — **high**; stale Team Arena artifacts.
-- [ ] [#27 — Build target selection is cache-dependent](https://github.com/jm2/Quake-III-Arena/issues/27) — **medium**; cache-dependent target selection.
-- [ ] [#50 — Windows packaging uses a nonexistent Retro68 Rez include path](https://github.com/jm2/Quake-III-Arena/issues/50) — **high**; Windows Rez include path.
-- [ ] [#51 — Retro68 setup requires unrelated tools even for cached inputs](https://github.com/jm2/Quake-III-Arena/issues/51) — **medium**; setup needs unrelated tools.
-- [ ] [#9 — Finder creator code does not match the BNDL icon signature](https://github.com/jm2/Quake-III-Arena/issues/9) — **medium**; IDQ3 everywhere; needs Finder inspection of a mounted image.
+- [ ] [#230 — Minimum SIZE partition leaves ~5 MB headroom; enabling sound can corrupt memory](https://github.com/jm2/Quake-III-Arena/issues/230) — **medium**; SIZE partition headroom about 5 MB, sound pool unchecked; PRs #513 and #515 merged; needs target test: a map at the minimum partition, with and without sound.
+- [x] [#8 — Demo packaging fallback produces an unusable directory/layout](https://github.com/jm2/Quake-III-Arena/issues/8) — **high**; retail data required; demo fallback removed.
+- [x] [#22 — Packaging selects unverified assets and unpinned downloads](https://github.com/jm2/Quake-III-Arena/issues/22) — **high**; asset provenance and pinned downloads; PRs #554 and #575 merged.
+- [x] [#23 — Packaging can report success without a complete Classic application](https://github.com/jm2/Quake-III-Arena/issues/23) — **high**; mounted-image resource and Finder validation; PR #297 merged.
+- [x] [#2 — Disabled Team Arena builds still validate and package stale binaries](https://github.com/jm2/Quake-III-Arena/issues/2) — **high**; stale Team Arena artifacts; PR #571 merged.
+- [x] [#27 — Build target selection is cache-dependent](https://github.com/jm2/Quake-III-Arena/issues/27) — **medium**; cache-dependent target selection; PR #571 merged.
+- [ ] [#50 — Windows packaging uses a nonexistent Retro68 Rez include path](https://github.com/jm2/Quake-III-Arena/issues/50) — **high**; Windows Rez include path; PR #297 merged; a packaging run on Windows remains.
+- [x] [#51 — Retro68 setup requires unrelated tools even for cached inputs](https://github.com/jm2/Quake-III-Arena/issues/51) — **medium**; setup needs unrelated tools; PR #571 merged.
+- [x] [#9 — Finder creator code does not match the BNDL icon signature](https://github.com/jm2/Quake-III-Arena/issues/9) — **medium**; IDQ3 everywhere; PR #516 merged.
 - [x] [#231 — Build/setup scripts depend on the caller's directory and lack xxd/ruby/exit-code checks](https://github.com/jm2/Quake-III-Arena/issues/231) — **low**; scripts depend on the caller directory; missing tool checks.
 - [x] [#232 — Remove stale build inputs: MacGamma.cpp, empty q3.rsrc, unused ui_obj and CMake variables](https://github.com/jm2/Quake-III-Arena/issues/232) — **low**; stale build inputs.
 - [x] [#299 — Packaging mapping file leaves pk3 type/creator codes unquoted, giving garbage HFS codes](https://github.com/jm2/Quake-III-Arena/issues/299) — **medium**; packaging mapping leaves pk3 type/creator codes unquoted.
-- [ ] [#296 — Legacy non-QVM build recipes lack the particle code since cg_marks.c was trimmed](https://github.com/jm2/Quake-III-Arena/issues/296) — **low**; legacy non-QVM build recipes still lack cg_particles.c.
+- [x] [#296 — Legacy non-QVM build recipes lack the particle code since cg_marks.c was trimmed](https://github.com/jm2/Quake-III-Arena/issues/296) — **low**; legacy non-QVM build recipes still lack cg_particles.c; PR #570 merged.
 - [x] [#387 — Toolchain setup fails on GCC 16 hosts and setup_retro68.ps1 cannot run a fresh build](https://github.com/jm2/Quake-III-Arena/issues/387) — **medium**; a fresh toolchain setup fails on GCC 16 hosts, and `setup_retro68.ps1` cannot run a fresh build (#269 follow-up).
-- [ ] [#405 — Build outputs are not byte-reproducible: PEF embeds source paths, Rez ignores SOURCE_DATE_EPOCH](https://github.com/jm2/Quake-III-Arena/issues/405) — **low**; the PEF embeds absolute source paths and Rez ignores `SOURCE_DATE_EPOCH`, so builds are not byte-reproducible (#227 follow-up).
+- [x] [#405 — Build outputs are not byte-reproducible: PEF embeds source paths, Rez ignores SOURCE_DATE_EPOCH](https://github.com/jm2/Quake-III-Arena/issues/405) — **low**; the PEF embeds absolute source paths and Rez ignores `SOURCE_DATE_EPOCH`, so builds are not byte-reproducible (#227 follow-up); PR #578 merged.
 - [x] [#406 — Setup and manifest follow-ups from the #402 review](https://github.com/jm2/Quake-III-Arena/issues/406) — **low**; non-blocking setup and manifest findings from the #402 review: silent submodule resets, a shallow manifest check, ps1 step order.
 
 ## B3 — Test and CI coverage
 
 Close the gaps that let the September regressions through.
 
-- [ ] [#253 — No real-content equivalence tests; synthetic fixtures missed stock-asset regressions](https://github.com/jm2/Quake-III-Arena/issues/253) — **high**; real-content equivalence tests against the pre-hardening baseline.
+- [ ] [#253 — No real-content equivalence tests; synthetic fixtures missed stock-asset regressions](https://github.com/jm2/Quake-III-Arena/issues/253) — **high**; real-content equivalence tests; PR #531 added a boot harness, which CI skips for lack of game data; undecided: where CI would get it.
 - [x] [#224 — CI never builds the PPC product or tests any 32-bit big-endian configuration](https://github.com/jm2/Quake-III-Arena/issues/224) — **medium**; 32-bit big-endian CI; PR #335 merged; the PPC product build criterion moved to #334.
-- [ ] [#29 — Modern CVE coverage has no auditable provenance or regression matrix](https://github.com/jm2/Quake-III-Arena/issues/29) — **assurance gate**; CVE provenance and regression matrix.
-- [ ] [#276 — Code comments and plan cite CVE ids that belong to unrelated products or other bugs](https://github.com/jm2/Quake-III-Arena/issues/276) — **informational**; CVE ids in comments that belong to other products.
-- [ ] [#334 — CI never compiles the Retro68 PPC product (follow-up to #224)](https://github.com/jm2/Quake-III-Arena/issues/334) — **medium**; CI never compiles the Retro68 PPC product (base and Team Arena); #224's remaining criterion.
+- [x] [#29 — Modern CVE coverage has no auditable provenance or regression matrix](https://github.com/jm2/Quake-III-Arena/issues/29) — **assurance gate**; CVE provenance and regression matrix; PR #572 merged.
+- [x] [#276 — Code comments and plan cite CVE ids that belong to unrelated products or other bugs](https://github.com/jm2/Quake-III-Arena/issues/276) — **informational**; CVE ids in comments that belong to other products; PR #572 merged.
+- [ ] [#334 — CI never compiles the Retro68 PPC product (follow-up to #224)](https://github.com/jm2/Quake-III-Arena/issues/334) — **medium**; CI never compiles the Retro68 PPC product (base and Team Arena); draft PR #505 waits on somewhere to host the Apple SDK archives.
 - [x] [#333 — LongSwap shifts a byte into the int sign bit (undefined behaviour) on every big-endian swap](https://github.com/jm2/Quake-III-Arena/issues/333) — **low**; `LongSwap` shifted a byte into the `int` sign bit (undefined behavior) on every big-endian swap; found by the ppc32 big-endian CI; PR #343 merged.
 - [x] [#395 — Add printf format attributes to engine and module print/format functions and build with -Werror=format](https://github.com/jm2/Quake-III-Arena/issues/395) — **low**; no printf format attributes, so format/argument mismatches such as #390 and #394 compile silently; build with `-Werror=format`.
 
@@ -145,12 +151,12 @@ Remote memory corruption and denial of service reachable from the network come b
 
 - [x] [#254 — Netchan fragment reassembly overflows the receive buffer by 4 bytes](https://github.com/jm2/Quake-III-Arena/issues/254) — **critical**; netchan reassembly overruns the receive buffer by 4 bytes; PR #311 merged.
 - [x] [#255 — Unauthenticated master-server responses overflow cls.globalServerAddresses](https://github.com/jm2/Quake-III-Arena/issues/255) — **critical**; unauthenticated master replies overflow the server list; PR #310 merged.
-- [ ] [#257 — Sys_SendPacket errors on replies over 1400 bytes; one getstatus drops a Mac server](https://github.com/jm2/Quake-III-Arena/issues/257) — **high**; one oversized getstatus reply drops a Mac-hosted server; PR #309 merged; needs target test.
-- [ ] [#271 — Repeated donedl commands queue unbounded gamestate copies and exhaust the server zone](https://github.com/jm2/Quake-III-Arena/issues/271) — **high**; repeated donedl exhausts the server zone; PR #312 merged; needs target test.
+- [x] [#257 — Sys_SendPacket errors on replies over 1400 bytes; one getstatus drops a Mac server](https://github.com/jm2/Quake-III-Arena/issues/257) — **high**; one oversized getstatus reply drops a Mac-hosted server; PR #309 merged.
+- [x] [#271 — Repeated donedl commands queue unbounded gamestate copies and exhaust the server zone](https://github.com/jm2/Quake-III-Arena/issues/271) — **high**; repeated donedl exhausts the server zone; PR #312 merged.
 - [x] [#239 — Native cgame trusts server tinfo client numbers and entity weapon indices](https://github.com/jm2/Quake-III-Arena/issues/239) — **high**; server-controlled tinfo/weapon indices write native cgame memory; PR #321 merged.
 - [x] [#238 — UI/cgame syscalls pass unchecked key, ping and entity indices to native arrays](https://github.com/jm2/Quake-III-Arena/issues/238) — **high**; QVM key/ping/sound indices write native arrays; PR #316 merged.
 - [x] [#37 — Bind connection setup and sequenced packets to negotiated challenges](https://github.com/jm2/Quake-III-Arena/issues/37) — **high**; challenge binding for connection setup and netchan, 1.32c compatible.
-- [ ] [#36 — Reject oversized and truncated PK3 entries before allocation](https://github.com/jm2/Quake-III-Arena/issues/36) — **high**; hostile ZIP fixtures around caps and truncation; host criteria met once PR #421 (#413) merged; needs target test.
+- [ ] [#36 — Reject oversized and truncated PK3 entries before allocation](https://github.com/jm2/Quake-III-Arena/issues/36) — **high**; hostile ZIP fixtures around caps and truncation; host criteria met (PR #421), and retail paks mount on a G4; needs target test: a downloaded pak.
 - [x] [#272 — One client's userinfo burst overflows every other client's reliable-command window](https://github.com/jm2/Quake-III-Arena/issues/272) — **medium**; userinfo bursts overflow other clients; PRs #317 and #354 merged.
 - [x] [#273 — Clients can remove or forge the server-maintained ip userinfo key and evade IP bans](https://github.com/jm2/Quake-III-Arena/issues/273) — **medium**; client-forged ip userinfo evades bans; PRs #323 and #328 merged.
 - [x] [#274 — CVE-2017-6903 only partly ported: configs load from pk3s, VM writes are not extension-restricted](https://github.com/jm2/Quake-III-Arena/issues/274) — **medium**; CVE-2017-6903 partial: configs from pk3s, VM writes; PR #324 merged.
@@ -159,8 +165,8 @@ Remote memory corruption and denial of service reachable from the network come b
 - [x] [#39 — Prevent QVMs from modifying protected cvars and engine commands](https://github.com/jm2/Quake-III-Arena/issues/39) — **medium**; protected cvars and engine commands; PR #407 merged.
 - [x] [#40 — Validate server-controlled clientNum before native cgame initialization](https://github.com/jm2/Quake-III-Arena/issues/40) — **medium**; clientNum check present; PRs #321 (index audit) and #418 (clientNum boundary tests and gamestate fuzzing) merged.
 - [x] [#275 — Client echo/print connectionless handlers accept any source address](https://github.com/jm2/Quake-III-Arena/issues/275) — **low**; echo/print accept any sender; PR #315 merged.
-- [ ] [#277 — Mac Sys_StringToAdr copies unbounded hostnames into a 256-byte DNSAddress](https://github.com/jm2/Quake-III-Arena/issues/277) — **low**; unbounded hostnames into a 256-byte DNSAddress; PR #427 merged; needs target test.
-- [ ] [#265 — Sys_GetPacket ignores T_MORE, splitting oversize datagrams into two packets](https://github.com/jm2/Quake-III-Arena/issues/265) — **low**; T_MORE datagrams split into two packets; PR #427 merged; needs target test.
+- [x] [#277 — Mac Sys_StringToAdr copies unbounded hostnames into a 256-byte DNSAddress](https://github.com/jm2/Quake-III-Arena/issues/277) — **low**; unbounded hostnames into a 256-byte DNSAddress; PR #427 merged.
+- [x] [#265 — Sys_GetPacket ignores T_MORE, splitting oversize datagrams into two packets](https://github.com/jm2/Quake-III-Arena/issues/265) — **low**; T_MORE datagrams split into two packets; PR #427 merged.
 - [x] [#306 — Bot chat appends match variables to the 256-byte match string with unbounded strcat](https://github.com/jm2/Quake-III-Arena/issues/306) — **high**; a long player chat line overflowed the bots' 256-byte match string; PRs #332 and #354 merged.
 - [x] [#302 — Info_Print overflows 512-byte stack buffers with client userinfo (dumpuser)](https://github.com/jm2/Quake-III-Arena/issues/302) — **medium**; Info_Print overflowed 512-byte stack buffers with client userinfo; PR #308 merged.
 - [x] [#313 — SV_ChangeMaxClients leaves netchan queue pointers into the freed client array](https://github.com/jm2/Quake-III-Arena/issues/313) — **medium**; sv_maxclients change leaves netchan queue pointers into the freed client array; PRs #331 and #354 merged.
@@ -192,57 +198,61 @@ Remote memory corruption and denial of service reachable from the network come b
 - [x] [#414 — VM write-extension check runs on the qpath before FS_BuildOSPath silently truncates it](https://github.com/jm2/Quake-III-Arena/issues/414) — **low**; the VM write-extension check runs on the qpath before `FS_BuildOSPath` truncates it at `MAX_OSPATH` (related to #327).
 - [x] [#429 — Download progress display divides by zero and overflows on server-announced sizes](https://github.com/jm2/Quake-III-Arena/issues/429) — **low**; the Team Arena download progress display divides by zero and overflows on server-announced sizes.
 - [x] [#435 — MSG_ReadBigString leaves the terminator of an 8191-char string in the message (client drops with bad command byte)](https://github.com/jm2/Quake-III-Arena/issues/435) — **low**; `MSG_ReadBigString` leaves the terminator of an 8191-character string in the message, so the client drops with a bad command byte (#345 follow-up).
+- [x] [#438 — Snapshot and download messages can exceed a retail client's reassembly buffer by up to 4 bytes](https://github.com/jm2/Quake-III-Arena/issues/438) — **medium**; snapshot and download messages overrun a retail client by up to 4 bytes; PR #442 merged.
+- [x] [#444 — Team Arena cgame strcats '/' onto a full 64-byte team name from serverinfo](https://github.com/jm2/Quake-III-Arena/issues/444) — **medium**; a server's team name overruns a Team Arena stack buffer; PR #446 merged.
+- [x] [#445 — Download error reply can be dropped with an over-full snapshot, leaving the client on Downloading… forever](https://github.com/jm2/Quake-III-Arena/issues/445) — **low**; a lost download error leaves the client waiting; PR #452 merged.
+- [x] [#450 — Native game/cgame/ui print and error functions vsprintf into 1024-byte stack buffers](https://github.com/jm2/Quake-III-Arena/issues/450) — **medium**; module print and error functions format into fixed stack buffers; PR #451 merged.
 
 ## B5 — Mac OS 9 platform and target bring-up
 
 Most items need a Mac OS 9 run, on hardware or under ClassicMac ([target-run.md](target-run.md)). Entries marked needs target test already have code fixes.
 
 - [x] [#268 — Renderer requires accelerated AGL, so Mac OS 9 emulators cannot run acceptance tests](https://github.com/jm2/Quake-III-Arena/issues/268) — **medium**; ClassicMac passes the accelerated-renderer check; [target-run.md](target-run.md) says what still needs hardware.
-- [ ] [#258 — Retro68 open() requests read/write for every fopen, so locked or read-only data cannot load](https://github.com/jm2/Quake-III-Arena/issues/258) — **high**; Retro68 open() asks for write access; read-only media fail.
+- [x] [#258 — Retro68 open() requests read/write for every fopen, so locked or read-only data cannot load](https://github.com/jm2/Quake-III-Arena/issues/258) — **high**; Retro68 open() asks for write access; read-only media fail; PR #488 merged.
 - [x] [#15 — Mac renderer initialization leaks partial AGL and DrawSprocket state](https://github.com/jm2/Quake-III-Arena/issues/15) — **high**; partial AGL/DrawSprocket state on failure.
-- [ ] [#16 — Gamma snapshot allocation failures make restore unsafe](https://github.com/jm2/Quake-III-Arena/issues/16) — **high**; gamma snapshot allocation failure.
-- [ ] [#17 — InputSprocket initialization trusts counts and element ordering](https://github.com/jm2/Quake-III-Arena/issues/17) — **high**; InputSprocket counts and element ordering.
-- [ ] [#19 — Classic Mac event pumping and application event handlers are incomplete](https://github.com/jm2/Quake-III-Arena/issues/19) — **high**; incomplete event pump and application events.
-- [ ] [#20 — Open Transport initialization ignores critical errors and network cvars](https://github.com/jm2/Quake-III-Arena/issues/20) — **high**; Open Transport errors and network cvars.
-- [ ] [#5 — Classic Mac sound backend remains disabled and unvalidated](https://github.com/jm2/Quake-III-Arena/issues/5) — **high**; sound backend disabled and unvalidated.
-- [ ] [#259 — Retro68 rename/unlink are stubs; downloads fall back to an unchecked whole-file malloc copy](https://github.com/jm2/Quake-III-Arena/issues/259) — **medium**; rename/unlink stubs; unchecked copy fallback.
-- [ ] [#260 — Unique pk3 reads buffer whole entries in the 16 MB zone and fatally fail on large RoQ/music](https://github.com/jm2/Quake-III-Arena/issues/260) — **medium**; unique pk3 entries buffered whole in the zone.
-- [ ] [#261 — Classic Mac build has no startup parameters: +set, safe and fs_game are unreachable](https://github.com/jm2/Quake-III-Arena/issues/261) — **medium**; no startup parameters on Classic Mac OS.
+- [x] [#16 — Gamma snapshot allocation failures make restore unsafe](https://github.com/jm2/Quake-III-Arena/issues/16) — **high**; gamma snapshot allocation failure; PR #517 merged.
+- [x] [#17 — InputSprocket initialization trusts counts and element ordering](https://github.com/jm2/Quake-III-Arena/issues/17) — **high**; InputSprocket counts and element ordering; PR #520 merged.
+- [x] [#19 — Classic Mac event pumping and application event handlers are incomplete](https://github.com/jm2/Quake-III-Arena/issues/19) — **high**; incomplete event pump and application events; PRs #520 and #579 merged.
+- [ ] [#20 — Open Transport initialization ignores critical errors and network cvars](https://github.com/jm2/Quake-III-Arena/issues/20) — **high**; Open Transport errors and network cvars; PR #493 merged; needs target test: a port already in use, and two copies at once.
+- [ ] [#5 — Classic Mac sound backend remains disabled and unvalidated](https://github.com/jm2/Quake-III-Arena/issues/5) — **high**; sound plays under ClassicMac but is off by default; needs target test on real hardware, where the launch freeze comes first.
+- [x] [#259 — Retro68 rename/unlink are stubs; downloads fall back to an unchecked whole-file malloc copy](https://github.com/jm2/Quake-III-Arena/issues/259) — **medium**; rename/unlink stubs; unchecked copy fallback; PRs #492 and #494 merged.
+- [ ] [#260 — Unique pk3 reads buffer whole entries in the 16 MB zone and fatally fail on large RoQ/music](https://github.com/jm2/Quake-III-Arena/issues/260) — **medium**; unique pk3 entries buffered whole in the zone; PRs #488 and #491 merged; needs target test: a large cinematic and a music track after a map load.
+- [ ] [#261 — Classic Mac build has no startup parameters: +set, safe and fs_game are unreachable](https://github.com/jm2/Quake-III-Arena/issues/261) — **medium**; no startup parameters on Classic Mac OS; PR #486 merged, and they work under ClassicMac; needs target test: a harmless parameters file on real hardware.
 - [x] [#13 — Static built-in modules override QVM-only mods](https://github.com/jm2/Quake-III-Arena/issues/13) — **high**; static modules override QVM-only mods.
-- [ ] [#14 — Intro and idlogo cinematics are unconditionally bypassed](https://github.com/jm2/Quake-III-Arena/issues/14) — **high**; intro/idlogo bypass.
-- [x] [#18 — Classic Mac event queue overflow leaks payloads and can latch input](https://github.com/jm2/Quake-III-Arena/issues/18) — **high**; event queue ownership; needs stress tests.
-- [x] [#24 — Classic Mac startup command-line assembly can overflow](https://github.com/jm2/Quake-III-Arena/issues/24) — **high**; bounded command line; input path is dead until #261.
-- [ ] [#4 — Classic Mac Sys_ListFiles hardcodes filenames and disables mods/custom content](https://github.com/jm2/Quake-III-Arena/issues/4) — **high**; Catalog Manager enumeration; needs target test.
+- [x] [#14 — Intro and idlogo cinematics are unconditionally bypassed](https://github.com/jm2/Quake-III-Arena/issues/14) — **high**; intro/idlogo bypass; PR #495 merged.
+- [x] [#18 — Classic Mac event queue overflow leaks payloads and can latch input](https://github.com/jm2/Quake-III-Arena/issues/18) — **high**; event queue ownership.
+- [x] [#24 — Classic Mac startup command-line assembly can overflow](https://github.com/jm2/Quake-III-Arena/issues/24) — **high**; bounded command line.
+- [x] [#4 — Classic Mac Sys_ListFiles hardcodes filenames and disables mods/custom content](https://github.com/jm2/Quake-III-Arena/issues/4) — **high**; Catalog Manager enumeration; PR #508 merged.
 - [x] [#3 — Mac GL extension detection dereferences an unregistered anisotropic-filter cvar](https://github.com/jm2/Quake-III-Arena/issues/3) — **high**; anisotropic cvar registered.
-- [ ] [#6 — Mac renderer overrides r_fullscreen and cannot honor fullscreen configuration](https://github.com/jm2/Quake-III-Arena/issues/6) — **medium**; r_fullscreen override removed; needs target test.
+- [x] [#6 — Mac renderer overrides r_fullscreen and cannot honor fullscreen configuration](https://github.com/jm2/Quake-III-Arena/issues/6) — **medium**; r_fullscreen override removed; PRs #517 and #519 merged.
 - [x] [#7 — Mac 16-bit pixel-format fallback still requests 24-bit color](https://github.com/jm2/Quake-III-Arena/issues/7) — **medium**; 16-bit 5/5/5 request.
-- [ ] [#25 — Fatal engine errors exit with success status](https://github.com/jm2/Quake-III-Arena/issues/25) — **medium**; fatal exit status 1; needs target test.
-- [ ] [#26 — Opening the console while recording freezes client time](https://github.com/jm2/Quake-III-Arena/issues/26) — **medium**; record/console clock fix; needs target test.
+- [x] [#25 — Fatal engine errors exit with success status](https://github.com/jm2/Quake-III-Arena/issues/25) — **medium**; fatal exit status 1; PR #500 merged.
+- [ ] [#26 — Opening the console while recording freezes client time](https://github.com/jm2/Quake-III-Arena/issues/26) — **medium**; record/console clock fix; needs target test: the console open while recording.
 - [x] [#34 — AGL console commands re-register on every renderer initialization](https://github.com/jm2/Quake-III-Arena/issues/34) — **medium-low**; AGL command registration guard.
-- [ ] [#10 — Startup logging always opens the Retro68 console even when viewlog is hidden](https://github.com/jm2/Quake-III-Arena/issues/10) — **medium**; RetroConsole always opens.
-- [ ] [#21 — Dedicated server networking busy-spins without console input](https://github.com/jm2/Quake-III-Arena/issues/21) — **medium**; dedicated server busy-spins.
-- [ ] [#33 — Synchronous DNS resolution can freeze the Mac client for ten seconds](https://github.com/jm2/Quake-III-Arena/issues/33) — **medium**; synchronous DNS.
+- [x] [#10 — Startup logging always opens the Retro68 console even when viewlog is hidden](https://github.com/jm2/Quake-III-Arena/issues/10) — **medium**; RetroConsole always opens; PRs #499 and #500 merged.
+- [ ] [#21 — Dedicated server networking busy-spins without console input](https://github.com/jm2/Quake-III-Arena/issues/21) — **medium**; dedicated server busy-spins; PR #518 merged; needs target test: a dedicated server's idle load and its console.
+- [x] [#33 — Synchronous DNS resolution can freeze the Mac client for ten seconds](https://github.com/jm2/Quake-III-Arena/issues/33) — **medium**; synchronous DNS; PR #518 merged.
 - [x] [#263 — Toolbox is initialized only as a side effect of the first printf](https://github.com/jm2/Quake-III-Arena/issues/263) — **low**; Toolbox initialized only by the first printf.
-- [ ] [#264 — Sound Manager runs at 22254.5 Hz while the mixer assumes 22050 Hz](https://github.com/jm2/Quake-III-Arena/issues/264) — **low**; Sound Manager rate 22254.5 Hz vs mixer 22050 Hz.
-- [ ] [#266 — Mac console input: navigation keys emit control characters and clipboard paste is a stub](https://github.com/jm2/Quake-III-Arena/issues/266) — **low**; navigation keys emit control chars; clipboard stub.
-- [ ] [#267 — Base path at a volume root lacks a trailing ':' and fails catalog enumeration](https://github.com/jm2/Quake-III-Arena/issues/267) — **low**; base path at a volume root.
-- [ ] [#30 — Stereo screen path begins two eyes but renders one centered frame](https://github.com/jm2/Quake-III-Arena/issues/30) — **low**; stereo sequencing.
+- [ ] [#264 — Sound Manager runs at 22254.5 Hz while the mixer assumes 22050 Hz](https://github.com/jm2/Quake-III-Arena/issues/264) — **low**; Sound Manager rate 22254.5 Hz vs mixer 22050 Hz; PR #507 merged; needs target test: a 1 kHz tone.
+- [x] [#266 — Mac console input: navigation keys emit control characters and clipboard paste is a stub](https://github.com/jm2/Quake-III-Arena/issues/266) — **low**; navigation keys emit control chars; clipboard stub; PR #569 merged.
+- [ ] [#267 — Base path at a volume root lacks a trailing ':' and fails catalog enumeration](https://github.com/jm2/Quake-III-Arena/issues/267) — **low**; base path at a volume root; PR #508 merged; needs target test: the game at the top level of a disk.
+- [x] [#30 — Stereo screen path begins two eyes but renders one centered frame](https://github.com/jm2/Quake-III-Arena/issues/30) — **low**; stereo sequencing; PR #570 merged.
 - [x] [#327 — Possible HFS 31-byte name truncation could bypass VM write extension checks](https://github.com/jm2/Quake-III-Arena/issues/327) — **medium**; possible HFS 31-byte name truncation bypassing VM write checks.
-- [ ] [#291 — Background windowed game reacts to modifier keys pressed in other applications](https://github.com/jm2/Quake-III-Arena/issues/291) — **low**; background windowed game reacts to modifier keys pressed in other applications.
+- [ ] [#291 — Background windowed game reacts to modifier keys pressed in other applications](https://github.com/jm2/Quake-III-Arena/issues/291) — **low**; background windowed game reacts to modifier keys pressed in other applications; PRs #509, #511 and #514 merged; needs target test: Cmd-Tab from a window.
 
 ## B6 — Remaining content-hardening parents
 
 The paused September queue. Resume only after B1–B4, and fix false positives against real content (#253) before extending checks.
 
-- [ ] [#35 — Harden interpreted QVM validation and sandbox bounds](https://github.com/jm2/Quake-III-Arena/issues/35) — **high**; QVM sandbox: remaining syscall ranges and retail QVM compatibility.
+- [ ] [#35 — Harden interpreted QVM validation and sandbox bounds](https://github.com/jm2/Quake-III-Arena/issues/35) — **high**; QVM sandbox hardening merged, the last of it in PR #504; needs target test: a retail QVM run interpreted.
 - [x] [#41 — Bound RoQ chunks, dimensions, audio output, and decoder cursors](https://github.com/jm2/Quake-III-Arena/issues/41) — **high**; RoQ: retail acceptance.
 - [x] [#42 — Replace legacy BMP, PCX, and TGA loaders with bounded cursor decoders](https://github.com/jm2/Quake-III-Arena/issues/42) — **high**; BMP/PCX/TGA: retail and PPC acceptance.
 - [x] [#43 — Make JPEG I/O length-aware and consolidate duplicate libjpeg APIs](https://github.com/jm2/Quake-III-Arena/issues/43) — **high**; JPEG: retail and screenshot acceptance.
 - [x] [#44 — Validate MD3 and MD4 layout before allocation, copy, or endian swap](https://github.com/jm2/Quake-III-Arena/issues/44) — **high**; MD3/MD4: retail and missionpack acceptance.
-- [ ] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP: remaining payload and graph validation.
+- [ ] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP host criteria verified, and retail maps load on a G4; needs target test: a map too big for a small `com_hunkMegs`; undecided: a renderer memory preflight.
 - [x] [#46 — Enforce fixed limits and ownership in shader, skin, and font parsers](https://github.com/jm2/Quake-III-Arena/issues/46) — **high**; shader/skin/font: derived rendering conversions.
 - [x] [#47 — Validate AAS lumps and graph indexes before enabling bot world](https://github.com/jm2/Quake-III-Arena/issues/47) — **high**; AAS: validate the whole file before loaded.
-- [x] [#48 — Bound bot preprocessor, token, and path operations](https://github.com/jm2/Quake-III-Arena/issues/48) — **high**; bot parser: work and recursion limits (open PRs #214–#217).
+- [x] [#48 — Bound bot preprocessor, token, and path operations](https://github.com/jm2/Quake-III-Arena/issues/48) — **high**; bot parser: work and recursion limits.
 - [x] [#290 — BotExpandChatMessage accepts match variable index 8 and overflowing digit strings](https://github.com/jm2/Quake-III-Arena/issues/290) — **medium**; out-of-bounds match variable read and stack copy from chat templates; PR #298 merged.
 - [x] [#300 — BotLoadChatMessage reserves 7 bytes for escape sequences of unbounded length](https://github.com/jm2/Quake-III-Arena/issues/300) — **medium**; BotLoadChatMessage reserves 7 bytes for escapes of unbounded length; PR #422 merged.
 - [x] [#307 — Route-cache reader lets zero-time portal entries carry out-of-range reachability numbers](https://github.com/jm2/Quake-III-Arena/issues/307) — **low**; route-cache reader lets zero-time portal entries carry out-of-range reachability numbers; PR #424 merged.
@@ -258,47 +268,54 @@ The paused September queue. Resume only after B1–B4, and fix false positives a
 - [x] [#415 — Challenge generation left-shifts rand() into signed overflow](https://github.com/jm2/Quake-III-Arena/issues/415) — **low**; challenge generation left-shifted `rand()` into signed overflow (undefined behavior); PR #425 merged.
 - [x] [#420 — Sound follow-ups from the #416 review: failed loop page-in drops the player, mixer NULL->sndChunk UB, LRU test gap](https://github.com/jm2/Quake-III-Arena/issues/420) — **low**; #416 review follow-ups: a failed looping-sound page-in drops the player, the mixer forms `NULL->sndChunk`, and the eviction test does not pin LRU order.
 - [x] [#426 — Q_rand multiplies in signed int and overflows (UB in native game/cgame/engine)](https://github.com/jm2/Quake-III-Arena/issues/426) — **low**; `Q_rand` multiplied in signed `int` and overflowed (undefined behavior in the native game, cgame and engine); PR #430 merged.
+- [x] [#440 — Arena and bot loaders strcat pk3 file names into a 128-byte stack buffer (UI, q3_ui, game)](https://github.com/jm2/Quake-III-Arena/issues/440) — **medium**; arena and bot loaders overrun a stack buffer on long pk3 file names; PR #443 merged.
+- [x] [#454 — G_NewString leaves a map value ending in a backslash unterminated](https://github.com/jm2/Quake-III-Arena/issues/454) — **low**; a map value ending in a backslash is left unterminated; PR #456 merged.
+- [x] [#466 — Upload32 hangs (and would overflow) on a power-of-two texture with an extreme aspect ratio](https://github.com/jm2/Quake-III-Arena/issues/466) — **medium**; `Upload32` hangs on an extreme aspect ratio; PR #468 merged.
+- [x] [#475 — PCX loader dimensions diverge from retail (xmin/ymin, bytes_per_line, planes)](https://github.com/jm2/Quake-III-Arena/issues/475) — **low**; PCX dimensions differ from retail; PR #476 merged.
 
 ## B7 — Performance
 
 Measure on target after B1. The product builds at -O2, or -O0 with `--bringup`.
 
-- [ ] [#28 — Release builds force debug optimization and disable key GL fast paths](https://github.com/jm2/Quake-III-Arena/issues/28) — **medium**; Release builds at -O0 with GL fast paths disabled.
-- [ ] [#249 — Per-vertex float guards call out-of-line Com_Memcpy (5-13x slower lighting loops)](https://github.com/jm2/Quake-III-Arena/issues/249) — **medium**; per-vertex float guards 5–13x slower.
-- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op.
-- [ ] [#251 — Map-load preflights and non-recursive box queries add 1.2-2.3x load and query cost](https://github.com/jm2/Quake-III-Arena/issues/251) — **low**; map-load preflights and box queries 1.2–2.3x slower.
+- [ ] [#28 — Release builds force debug optimization and disable key GL fast paths](https://github.com/jm2/Quake-III-Arena/issues/28) — **medium**; Release builds at -O0 with GL fast paths disabled; PRs #548 and #549 merged; the benchmark on period hardware remains.
+- [x] [#249 — Per-vertex float guards call out-of-line Com_Memcpy (5-13x slower lighting loops)](https://github.com/jm2/Quake-III-Arena/issues/249) — **medium**; per-vertex float guards 5–13x slower; PR #568 merged.
+- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op; not started: it means reworking the QVM sandbox, and only mods and cross-game play would gain.
+- [x] [#251 — Map-load preflights and non-recursive box queries add 1.2-2.3x load and query cost](https://github.com/jm2/Quake-III-Arena/issues/251) — **low**; map-load preflights and box queries 1.2–2.3x slower; PR #576 merged.
 
 ## B8 — Team Arena
 
-Team Arena cannot reach its menu today; keep it building (BUILD_TEAM_ARENA=ON) and fix after the base game.
+Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). The open entries have merged fixes and need checking on a Mac.
 
-- [ ] [#235 — Team Arena executable never mounts missionpack data on a Finder launch](https://github.com/jm2/Quake-III-Arena/issues/235) — **high**; executable never mounts missionpack.
-- [ ] [#234 — Team Arena cgame uses the UI module's ui_shared.c and issues UI syscalls in cgame context](https://github.com/jm2/Quake-III-Arena/issues/234) — **high**; cgame uses the UI module ui_shared.c.
-- [ ] [#11 — Team Arena simple parser cannot represent retail menu syntax](https://github.com/jm2/Quake-III-Arena/issues/11) — **high**; simple parser cannot read retail menus.
-- [ ] [#12 — Team Arena skips model and bot discovery](https://github.com/jm2/Quake-III-Arena/issues/12) — **high**; model and bot discovery skipped.
+- [x] [#235 — Team Arena executable never mounts missionpack data on a Finder launch](https://github.com/jm2/Quake-III-Arena/issues/235) — **high**; executable never mounts missionpack; PR #487 merged.
+- [ ] [#234 — Team Arena cgame uses the UI module's ui_shared.c and issues UI syscalls in cgame context](https://github.com/jm2/Quake-III-Arena/issues/234) — **high**; cgame uses the UI module ui_shared.c; PR #484 merged; needs target test: the HUD, and the in-game menu after a map load.
+- [ ] [#11 — Team Arena simple parser cannot represent retail menu syntax](https://github.com/jm2/Quake-III-Arena/issues/11) — **high**; simple parser cannot read retail menus; PR #485 merged; needs target test: every retail Team Arena menu.
+- [ ] [#12 — Team Arena skips model and bot discovery](https://github.com/jm2/Quake-III-Arena/issues/12) — **high**; model and bot discovery skipped; PR #489 merged; needs target test: player setup and adding bots.
 - [x] [#49 — Make Team Arena UI menu and reload failures allocation-safe](https://github.com/jm2/Quake-III-Arena/issues/49) — **moderate-high**; UI allocation and reload failures.
-- [ ] [#325 — Base and Team Arena executables accept a mismatched server game and fail later in cgame](https://github.com/jm2/Quake-III-Arena/issues/325) — **medium**; base and Team Arena executables accept a mismatched server game and fail in cgame.
+- [ ] [#325 — Base and Team Arena executables accept a mismatched server game and fail later in cgame](https://github.com/jm2/Quake-III-Arena/issues/325) — **medium**; base and Team Arena executables accept a mismatched server game; they now run its QVMs interpreted, as retail does (PRs #487, #490 and #498 merged); needs target test.
 - [x] [#357 — Team Arena UI_ParseTeamInfo writes past teamList[] with more than 64 teams](https://github.com/jm2/Quake-III-Arena/issues/357) — **medium**; Team Arena list parsers wrote past their arrays, e.g. `teamList[]` with more than 64 teams; PR #367 merged.
 - [x] [#377 — UI_LoadMovies/UI_LoadDemos read one byte before short file names](https://github.com/jm2/Quake-III-Arena/issues/377) — **low**; Team Arena `UI_LoadMovies`/`UI_LoadDemos` read one byte before names shorter than the extension; PR #383 merged.
 - [x] [#401 — Team Arena menu scripts use menu-file strings as printf formats (va overflow, %n/%s)](https://github.com/jm2/Quake-III-Arena/issues/401) — **high**; Team Arena menu scripts used menu-file strings, which any pk3 can supply, as `va()` formats (`%n`, `%s`, width overflow); PR #403 merged.
 - [x] [#390 — Team Arena 'orders' script passes a player name where its format expects a client number](https://github.com/jm2/Quake-III-Arena/issues/390) — **low**; the Team Arena `orders` script passed a player name where its format expects a client number; PR #392 merged.
+- [x] [#448 — Team Arena AddRemap strcpys team-icon shader names built from g_redteam/g_blueteam into a 64-byte array](https://github.com/jm2/Quake-III-Arena/issues/448) — **low**; team icon names overrun a 64-byte array; PR #449 merged.
+- [ ] [#459 — Team Arena cgame and UI share one copy of ui_shared.c state in the static build; CG_Init wipes the UI's menus and string pool](https://github.com/jm2/Quake-III-Arena/issues/459) — **high**; cgame and UI share one copy of ui_shared.c's state; PR #484 merged; needs target test: the menus after joining and after leaving a game.
+- [x] [#467 — String_Alloc's hash-chain append orphans the tail, losing dedup and filling the Team Arena string pool](https://github.com/jm2/Quake-III-Arena/issues/467) — **low**; `String_Alloc` loses strings and fills the Team Arena pool; PR #470 merged.
 
 ## B9 — Low-risk metadata
 
-- [ ] [#31 — Generated icl8/ics8 icons use adaptive indexes without a matching CLUT](https://github.com/jm2/Quake-III-Arena/issues/31) — **low**; icon CLUT.
-- [ ] [#32 — MacBinary encoder writes invalid zero creation and modification dates](https://github.com/jm2/Quake-III-Arena/issues/32) — **low**; MacBinary dates; host tests pass, target check remains.
-- [x] [#52 — MacBinary filename length counts Unicode characters instead of encoded bytes](https://github.com/jm2/Quake-III-Arena/issues/52) — **low**; MacBinary name bytes; host tests pass, independent reader remains.
+- [x] [#31 — Generated icl8/ics8 icons use adaptive indexes without a matching CLUT](https://github.com/jm2/Quake-III-Arena/issues/31) — **low**; icon CLUT; PR #516 merged.
+- [x] [#32 — MacBinary encoder writes invalid zero creation and modification dates](https://github.com/jm2/Quake-III-Arena/issues/32) — **low**; MacBinary dates; PR #516 merged.
+- [x] [#52 — MacBinary filename length counts Unicode characters instead of encoded bytes](https://github.com/jm2/Quake-III-Arena/issues/52) — **low**; MacBinary name bytes; PR #516 merged.
 
 ## Next steps
 
-- B0 is done, and every B1 entry from the review has a merged fix. #233, #237,
-  #256, #236, #248 and #247 wait on a run that shows each one.
-- B2 toolchain and build: #405 (reproducible outputs), #27, #51, #296, #230 (SIZE
-  partition headroom). The packaging entries follow before release packaging.
-- B3: real-content tests (#253) before resuming any B6 hardening, and a Retro68
-  PPC product build in CI (#334).
-- B4: #257, #271, #36, #277 and #265 wait on Mac OS 9 runs aimed at them.
-- First run on real hardware (base game, retail data): main menu, a bot match on
-  q3dm1, disconnect, normal quit, fatal-exit status. Record results here and on
-  each `needs target test` issue: #233, #237, #256, #236, #248 and #247 (B1);
-  #257, #271, #36, #277 and #265 (B4); #4, #6, #25 and #26 (B5).
+- First, the G4's launch freeze: launch, quit and relaunch a build that has #579,
+  with sound off, and read the log. The other hardware checks come after it.
+- Then on the G4: sound (#5), a harmless parameters file (#261) and the benchmark
+  (#28).
+- Fixes waiting for a check that ClassicMac can do:
+  - base game: #20, #21, #26, #36, #45, #230, #233, #237, #260, #264, #267, #291;
+  - retail QVMs: #35, #236, #248, #325;
+  - Team Arena: #11, #12, #234, #459.
+- Packaging runs on other machines: macOS (#225) and Windows (#50).
+- Decisions: a renderer memory preflight (#45), game data for CI (#253), hosting the
+  Apple SDK archives for CI (#334), and whether to attempt #250.
