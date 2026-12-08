@@ -93,13 +93,12 @@ playerState_t *SV_GameClientNum( int num ) { return &players[num]; }
 svEntity_t *SV_SvEntityForGentity( sharedEntity_t *gEnt ) { return &sv.svEntities[gEnt - entities]; }
 /** Keep the last whole message sent, as a protocol 68 client's Netchan_Process puts it together. */
 static byte received[MAX_MSGLEN];
-static int receivedSequence, receivedBytes;
+static int receivedSequence, receivedBytes, receivedMessages, receiver;	/* receiver: only keep this host's, if set */
 void Sys_SendPacket( int length, const void *data, netadr_t to ) {
 	static byte fragments[MAX_MSGLEN];
 	const byte *p = data; int start, size;
 	unsigned sequence = p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24;
-	(void)to;
-	if ( sequence == 0xffffffff ) return;	/* out of band */
+	if ( sequence == 0xffffffff || ( receiver && to.ip[3] != receiver ) ) return;	/* out of band, or another client's */
 	if ( sequence & 0x80000000 ) {
 		start = p[4] | p[5] << 8; size = p[6] | p[7] << 8;
 		Check( size == length - 8 && start + size <= MAX_MSGLEN, "fragment" );
@@ -109,7 +108,7 @@ void Sys_SendPacket( int length, const void *data, netadr_t to ) {
 	} else {
 		receivedBytes = length - 4; memcpy( received, p + 4, receivedBytes );
 	}
-	receivedSequence = sequence & 0x7fffffff;
+	receivedSequence = sequence & 0x7fffffff; receivedMessages++;
 }
 qboolean Sys_IsLANAddress( netadr_t adr ) { (void)adr; return qtrue; }
 int CM_PointLeafnum( const vec3_t p ) { (void)p; return 0; }
@@ -657,24 +656,29 @@ static void CheckDisconnect( int challenge ) {
 	}
 	Check( disconnect, "the client is told of the shutdown" );
 }
-/** Shutting down sends the rest of a message, and any queued ones, before the final messages. */
-static void ShutdownMidMessage( int fragmentsLeft, qboolean queued ) {
+/** Shutting down sends the rest of a message, and any queued ones, before the final messages.
+    Slots that fill the queue budget must not get the client dropped instead. */
+static void ShutdownMidMessage( int fragmentsLeft, qboolean queued, qboolean pinned ) {
 	client_t *cl = Connect( 1, 11 ); int snapshot, challenge = cl->challenge;
 	InitialGamestate( cl ); Drain( cl );
 	Packet( cl, SERVER_ID, cl->netchan.outgoingSequence - 1, NULL, 0, qtrue );
 	SV_SendClientSnapshot( cl ); snapshot = cl->netchan.outgoingSequence - 1;
+	if ( pinned ) PinBudget( 2 );
 	LongSnapshot( cl, fragmentsLeft );
 	if ( queued ) {
 		sv.serverId = sv.restartedServerId = SERVER_ID + 1; cl->state = CS_CONNECTED;	// SV_SpawnServer
 		Packet( cl, SERVER_ID, snapshot, NULL, 0, qtrue );
 		Check( cl->state == CS_PRIMED && Queued( cl ) == 1, "map change queues the gamestate" );
 	}
+	receiver = 1; receivedMessages = 0;
 	SV_Shutdown( "test" );
+	Check( receivedMessages == ( queued ? 2 : 1 ) + 2 - ( queued && fragmentsLeft == 1 ), "everything waiting is sent, and both final messages" );
 	CheckDisconnect( challenge );
 	Check( !zoneBytes, "shutdown frees the queue" );
-	printf( "a client with %d fragments%s to come is told of a shutdown\n", fragmentsLeft, queued ? " and a queued gamestate" : "" );
+	printf( "a client with %d fragments%s to come is told of a shutdown%s\n", fragmentsLeft,
+	        queued ? " and a queued gamestate" : "", pinned ? ", with the queue budget filled" : "" );
 }
-/** Final messages queued behind a fragment train are sent, and nothing is left in the zone. */
+/** Final messages behind a fragment train are sent at once, and nothing is left in the zone. */
 static void Shutdown( void ) {
 	client_t *cl = Connect( 1, 11 ); int gamestate, challenge = cl->challenge;
 	InitialGamestate( cl ); Drain( cl ); gamestate = cl->netchan.outgoingSequence - 1;
@@ -687,8 +691,8 @@ static void Shutdown( void ) {
 	Check( cl->state == CS_PRIMED && cl->netchan.unsentFragments, "map change resends the gamestate" );
 	SV_Shutdown( "test" );
 	CheckDisconnect( challenge );
-	Check( queueAllocs == 1 && !zoneBytes, "shutdown frees the final messages" );
-	puts( "shutdown sends and releases queued final messages" );
+	Check( !queueAllocs && !zoneBytes, "the final messages are not queued" );
+	puts( "shutdown sends the final messages without queueing them" );
 }
 /** Shutting down with several downloads in progress, over more server runs than there are file
     handles, must close every download file and free every block window with the client array.
@@ -742,11 +746,13 @@ int main( int argc, char **argv ) {
 	case 19: ShortGamestateFlood(); break;
 	case 20: QueuedEncoding( 1 ); break;
 	case 21: QueuedEncoding( 3 ); break;
-	case 22: ShutdownMidMessage( 1, qfalse ); break;
-	case 23: ShutdownMidMessage( 3, qfalse ); break;
-	case 24: ShutdownMidMessage( 1, qtrue ); break;
-	case 25: ShutdownMidMessage( 3, qtrue ); break;
-	default: Check( 0, "usage: server-donedl-tests <0-25>" );
+	case 22: ShutdownMidMessage( 1, qfalse, qfalse ); break;
+	case 23: ShutdownMidMessage( 3, qfalse, qfalse ); break;
+	case 24: ShutdownMidMessage( 1, qtrue, qfalse ); break;
+	case 25: ShutdownMidMessage( 3, qtrue, qfalse ); break;
+	case 26: ShutdownMidMessage( 1, qtrue, qtrue ); break;
+	case 27: ShutdownMidMessage( 3, qtrue, qtrue ); break;
+	default: Check( 0, "usage: server-donedl-tests <0-27>" );
 	}
 	return 0;
 }

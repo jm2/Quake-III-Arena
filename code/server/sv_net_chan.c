@@ -227,10 +227,10 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg) {	//int length, const by
 			SV_DropClient( client, "Netchan queue overflow" );
 			return;
 		}
-		// outside shutdown an honest client never queues more than one message,
-		// so the first one is exempt: slots that fill the budget cannot get an
-		// honest client dropped at a map change or donedl.  The budget plus one
-		// message per slot still bounds the zone use.
+		// an honest client never queues more than one message, so the first one
+		// is exempt: slots that fill the budget cannot get an honest client
+		// dropped at a map change or donedl.  The budget plus one message per
+		// slot still bounds the zone use.
 		if ( queued && ( total + 1 ) * (int)sizeof( netchan_buffer_t ) > MAX_QUEUED_BYTES ) {
 			SV_DropClient( client, "Server netchan queue full" );
 			return;
