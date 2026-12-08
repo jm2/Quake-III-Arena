@@ -118,6 +118,7 @@ typedef enum {
 typedef struct netchan_buffer_s {
 	msg_t           msg;
 	byte            msgBuffer[MAX_MSGLEN];
+	char            clientCommandString[MAX_STRING_CHARS];	// lastClientCommandString when it was queued
 	struct netchan_buffer_s *next;
 } netchan_buffer_t;
 

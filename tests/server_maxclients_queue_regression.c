@@ -245,16 +245,18 @@ static void EmptyQueue( void ) {
 	Shutdown();
 	puts( "empty queues are re-pointed into the new client array" );
 }
-/** Honest map change: the resent gamestate is in flight when the server quits, so the final messages queue. */
+/** Honest map change: gamestates are in flight, and one more queued, when the server quits. */
 static void FinalMessage( void ) {
 	int a = Active( 1 ), b = Active( 2 );
 	MapChange( 16 );
 	Check( sv_maxclients->integer == 16 && svs.clientCapacity == 16, "grown to the latched value" );
 	Rejoin( a ); Rejoin( b );
 	queueAllocs = 0;
+	Donedl( a, 1 );
+	Check( Queued( a ) == 1 && queueLive == 1, "gamestate queued in the grown client array" );
 	Shutdown();
-	Check( queueAllocs == 4, "both final messages queued for each client" );
-	puts( "final messages after a resize queue inside the new client array" );
+	Check( queueAllocs == 1, "the final messages are not queued" );
+	puts( "final messages after a resize are sent from the new client array" );
 }
 /** Messages already queued survive the copy, keep their order and are freed once, by a send or a drop. */
 static void NonEmptyQueue( void ) {

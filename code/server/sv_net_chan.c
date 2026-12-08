@@ -38,9 +38,11 @@ SV_Netchan_Encode
 	// first four bytes of the data are always:
 	long reliableAcknowledge;
 
+clientCommandString is the client command that reliableAcknowledge numbers
+
 ==============
 */
-static void SV_Netchan_Encode( client_t *client, msg_t *msg ) {
+static void SV_Netchan_Encode( client_t *client, msg_t *msg, const char *clientCommandString ) {
 	long reliableAcknowledge, i, index;
 	byte key, *string;
         int	srdc, sbit, soob;
@@ -63,7 +65,7 @@ static void SV_Netchan_Encode( client_t *client, msg_t *msg ) {
         msg->bit = sbit;
         msg->readcount = srdc;
         
-	string = (byte *)client->lastClientCommandString;
+	string = (byte *)clientCommandString;
 	index = 0;
 	// xor the client challenge with the netchan sequence number
 	key = client->challenge ^ client->netchan.outgoingSequence;
@@ -154,36 +156,38 @@ void SV_Netchan_FreeQueue( client_t *client ) {
 /*
 =================
 SV_Netchan_TransmitNextFragment
+
+Send the next fragment of the current message, and once there are no more, the
+first queued message
 =================
 */
 void SV_Netchan_TransmitNextFragment( client_t *client ) {
-	Netchan_TransmitNextFragment( &client->netchan );
-	if (!client->netchan.unsentFragments)
-	{
-		// make sure the netchan queue has been properly initialized (you never know)
-		if (!client->netchan_end_queue) {
-			Com_Error(ERR_DROP, "netchan queue is not properly initialized in SV_Netchan_TransmitNextFragment\n");
+	// make sure the netchan queue has been properly initialized (you never know)
+	if (!client->netchan_end_queue) {
+		Com_Error(ERR_DROP, "netchan queue is not properly initialized in SV_Netchan_TransmitNextFragment\n");
+	}
+
+	if (client->netchan.unsentFragments) {
+		Netchan_TransmitNextFragment( &client->netchan );
+	}
+	if (!client->netchan.unsentFragments && client->netchan_start_queue) {
+		netchan_buffer_t *netbuf;
+		Com_DPrintf("#462 Netchan_TransmitNextFragment: popping a queued message for transmit\n");
+		netbuf = client->netchan_start_queue;
+		if ( client->netchan.compat ) {
+			SV_Netchan_Encode( client, &netbuf->msg, netbuf->clientCommandString );
 		}
-		// the last fragment was transmitted, check wether we have queued messages
-		if (client->netchan_start_queue) {
-			netchan_buffer_t *netbuf;
-			Com_DPrintf("#462 Netchan_TransmitNextFragment: popping a queued message for transmit\n");
-			netbuf = client->netchan_start_queue;
-			if ( client->netchan.compat ) {
-				SV_Netchan_Encode( client, &netbuf->msg );
-			}
-			Netchan_Transmit( &client->netchan, netbuf->msg.cursize, netbuf->msg.data );
-			// pop from queue
-			client->netchan_start_queue = netbuf->next;
-			if (!client->netchan_start_queue) {
-				Com_DPrintf("#462 Netchan_TransmitNextFragment: emptied queue\n");
-				client->netchan_end_queue = &client->netchan_start_queue;
-			}
-			else
-				Com_DPrintf("#462 Netchan_TransmitNextFragment: remaining queued message\n");
-			Z_Free(netbuf);
-		} 
-	}	
+		Netchan_Transmit( &client->netchan, netbuf->msg.cursize, netbuf->msg.data );
+		// pop from queue
+		client->netchan_start_queue = netbuf->next;
+		if (!client->netchan_start_queue) {
+			Com_DPrintf("#462 Netchan_TransmitNextFragment: emptied queue\n");
+			client->netchan_end_queue = &client->netchan_start_queue;
+		}
+		else
+			Com_DPrintf("#462 Netchan_TransmitNextFragment: remaining queued message\n");
+		Z_Free(netbuf);
+	}
 }
 
 
@@ -195,17 +199,19 @@ https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=462
 if there are some unsent fragments (which may happen if the snapshots
 and the gamestate are fragmenting, and collide on send for instance)
 then buffer them and make sure they get sent in correct order
+The last fragment may be sent here, so the queue can outlast the fragments:
+until SV_SendClientMessages has sent it all, later messages go behind it
 ================
 */
 
 void SV_Netchan_Transmit( client_t *client, msg_t *msg) {	//int length, const byte *data ) {
 	MSG_WriteByte( msg, svc_EOF );
-	if (client->netchan.unsentFragments) {
+	if (client->netchan.unsentFragments || client->netchan_start_queue) {
 		netchan_buffer_t *netbuf;
 		client_t *cl;
 		int i, queued, total;
 
-		// the queue only drains one message per completed fragment train, so
+		// the queue only drains in SV_SendClientMessages, at the client's rate, so
 		// a client that keeps provoking large messages (gamestate resends)
 		// must not be able to grow it until Z_Malloc fails fatally
 		queued = total = 0;
@@ -221,10 +227,10 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg) {	//int length, const by
 			SV_DropClient( client, "Netchan queue overflow" );
 			return;
 		}
-		// outside shutdown an honest client never queues more than one message,
-		// so the first one is exempt: slots that fill the budget cannot get an
-		// honest client dropped at a map change or donedl.  The budget plus one
-		// message per slot still bounds the zone use.
+		// an honest client never queues more than one message, so the first one
+		// is exempt: slots that fill the budget cannot get an honest client
+		// dropped at a map change or donedl.  The budget plus one message per
+		// slot still bounds the zone use.
 		if ( queued && ( total + 1 ) * (int)sizeof( netchan_buffer_t ) > MAX_QUEUED_BYTES ) {
 			SV_DropClient( client, "Server netchan queue full" );
 			return;
@@ -233,16 +239,20 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg) {	//int length, const by
 		netbuf = (netchan_buffer_t *)Z_Malloc(sizeof(netchan_buffer_t));
 		// store the msg, we can't store it encoded, as the encoding depends on stuff we still have to finish sending
 		MSG_Copy(&netbuf->msg, netbuf->msgBuffer, sizeof( netbuf->msgBuffer ), msg);
+		// but with the command it acknowledges: others may arrive before it is sent
+		Q_strncpyz( netbuf->clientCommandString, client->lastClientCommandString, sizeof( netbuf->clientCommandString ) );
 		netbuf->next = NULL;
 		// insert it in the queue, the message will be encoded and sent later
 		*client->netchan_end_queue = netbuf;
 		client->netchan_end_queue = &(*client->netchan_end_queue)->next;
 		// emit the next fragment of the current message for now
-		Netchan_TransmitNextFragment(&client->netchan);
+		if (client->netchan.unsentFragments) {
+			Netchan_TransmitNextFragment(&client->netchan);
+		}
 	} else {
 		// protocol 71's challenge checksum replaces the XOR encoding
 		if ( client->netchan.compat ) {
-			SV_Netchan_Encode( client, msg );
+			SV_Netchan_Encode( client, msg, client->lastClientCommandString );
 		}
 		Netchan_Transmit( &client->netchan, msg->cursize, msg->data );
 	}
