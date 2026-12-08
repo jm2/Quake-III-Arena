@@ -389,6 +389,12 @@ void SV_AreaEntities_r( worldSector_t *node, areaParms_t *ap ) {
 	for ( check = node->entities  ; check ; check = next ) {
 		next = check->nextEntityInWorldSector;
 
+		// a map_restart leaves the old game's entities linked, and the new
+		// game may have spawned fewer, so this slot may not be in use yet
+		if ( check - sv.svEntities >= sv.num_entities ) {
+			continue;
+		}
+
 		gcheck = SV_GEntityForSvEntity( check );
 
 		if ( gcheck->r.absmin[0] > ap->maxs[0]

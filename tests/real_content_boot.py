@@ -4,8 +4,8 @@
 Synthetic fixtures cannot show that the bounds checks accept stock content
 (#243, #244, #253). This links the engine the way CMakeLists.txt does, with
 tests/real_content_sys.c where code/mac would be and a no-op GL, then runs a
-scripted bot match on every map in the pak, a vid_restart and a clean quit,
-and walks the menus with seeded input. Data cannot be committed, so
+scripted bot match on every map in the pak, with a map_restart in each, a
+vid_restart and a clean quit, and walks the menus with seeded input. Data cannot be committed, so
 Q3_DEMO_PAK0 names the demo's pak0.pk3; see tests/run_real_content_tests.sh.
 
 The pak's scratch copy gets the productid.txt the demo lacks, in a second pak,
@@ -46,6 +46,9 @@ wait {wait}
 addbot sarge 2
 addbot grunt 2
 wait {wait}
+echo ---- map_restart
+map_restart 0
+wait 60
 """
 
 
