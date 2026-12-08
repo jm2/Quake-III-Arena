@@ -68,7 +68,8 @@ playerState_t *SV_GameClientNum( int num ) { (void)num; Check( 0, "SV_GameClient
 void Cvar_Set( const char *name, const char *value ) { (void)name; (void)value; Check( 0, "Cvar_Set" ); }
 char *Cvar_InfoString( int bit ) { (void)bit; Check( 0, "Cvar_InfoString" ); return ""; }
 char *Cvar_InfoString_Big( int bit ) { (void)bit; Check( 0, "Cvar_InfoString_Big" ); return ""; }
-void NET_Sleep( int msec ) { (void)msec; Check( 0, "NET_Sleep" ); }
+static int sleepAllowed, slept;	/* only NoMap sleeps */
+void NET_Sleep( int msec ) { Check( sleepAllowed, "NET_Sleep" ); slept = msec; }
 qboolean NET_StringToAdr( const char *s, netadr_t *a ) { (void)s; (void)a; Check( 0, "NET_StringToAdr" ); return qfalse; }
 void QDECL NET_OutOfBandPrint( netsrc_t sock, netadr_t adr, const char *format, ... ) { (void)sock; (void)adr; (void)format; Check( 0, "NET_OutOfBandPrint" ); }
 void SV_ShutdownGameProgs( void ) { Check( 0, "SV_ShutdownGameProgs" ); }
@@ -393,6 +394,13 @@ static void LoadingClient( int listen ) {
 	for ( i = 0; i < MAX_CONFIGSTRINGS; i++ ) Check( !loading->csUpdated[i], "marks cleared once sent" );
 }
 
+/** Issue #21: a dedicated server waiting for a map sleeps instead of spinning; a client never sleeps here. */
+static void NoMap( void ) {
+	svRunning.integer = 0; sleepAllowed = 1;
+	dedicated.integer = 0; SV_Frame( FRAME_MSEC ); Check( slept == 0, "a client slept" );
+	dedicated.integer = 1; SV_Frame( FRAME_MSEC ); Check( slept > 0 && slept <= 100, "a dedicated server with no map spun" );
+}
+
 int main( void ) {
 	int listen;
 	sv_maxclients = &maxclients; com_dedicated = &dedicated; com_cl_running = &clRunning;
@@ -413,6 +421,7 @@ int main( void ) {
 		HeldKey( listen );
 		LoadingClient( listen );
 	}
+	NoMap();
 	puts( "Server userinfo rate regressions passed (issue #272)" );
 	return 0;
 }

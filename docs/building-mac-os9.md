@@ -393,7 +393,8 @@ line). Commands past that are not applied as startup settings. Writing the
 lines without the leading `+` (`set s_initsound 1`) fits up to 32.
 
 The console window stays closed unless something needs it: the Shift prompt,
-an error, or `+set viewlog 1`, which shows the engine's log in it. The log is
+an error, a dedicated server (`+set dedicated 1`), whose commands are typed in
+it, or `+set viewlog 1`, which shows the engine's log in it. The log is
 kept in memory either way. It is written to `retro68_console.txt` at quit and
 when Cmd-D is pressed, and to `retro68_console_crash.txt` after a fatal error.
 `q3boot.log` gets every line as it happens, and survives a freeze.
