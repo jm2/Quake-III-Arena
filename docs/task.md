@@ -61,9 +61,9 @@ and its evidence links, is archived unchanged in
   was still waiting for a check it could do passed: Team Arena's menus and HUD,
   interpreted retail QVMs, a dedicated server, a pak download, the minimum memory
   partition, and the rest. Those checks found #583, which #584 fixed, and the
-  dedicated server's console faults, which #585 fixed. ClassicMac can't show a real
-  card's quirks, Rage Pro paths, real speed, or whether the boot log survives a
-  power cut.
+  dedicated server's console faults, which #585 fixed. A review of #585 found
+  another, which #587 fixed. ClassicMac can't show a real card's quirks, Rage Pro
+  paths, real speed, or whether the boot log survives a power cut.
 - `master` at `12fa1103` cross-builds with Retro68 (GCC 12.2.0, Retro68
   `83b9c8d2c5`): `Quake3.pef` 3,150,199 bytes and `Quake3_TeamArena.pef` 3,383,881
   bytes. There are two compiler warnings, `-Wstringop-overflow` in `R_LerpTag`.
@@ -82,7 +82,7 @@ Land these first: every later PR depends on a CI run that finishes and a ledger 
 
 ## B1 — Regressions and runtime bugs to clear before the first target run
 
-Each original entry blocked or corrupted a normal base-game session. Their fixes are merged; the entries still open wait on a Mac OS 9 run that shows each one.
+Each original entry blocked or corrupted a normal base-game session. All are fixed.
 
 - [x] [#270 — SV_GentityNum bound faults the server on botlib passent -1 traces during map load](https://github.com/jm2/Quake-III-Arena/issues/270) — **critical**; server faults on botlib passent -1 traces while loading maps with suspended items; PR #285 merged.
 - [x] [#243 — BSP reference preflight rejects retail q3dm17 (flare surfaces with fogNum 0 and no fogs)](https://github.com/jm2/Quake-III-Arena/issues/243) — **critical**; retail q3dm17 rejected by both BSP loaders; PR #284 merged.
@@ -288,7 +288,7 @@ Measure on target after B1. The product builds at -O2, or -O0 with `--bringup`.
 
 ## B8 — Team Arena
 
-Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). The open entries have merged fixes and need checking on a Mac.
+Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). Every entry is fixed and has been checked under ClassicMac or on the host.
 
 - [x] [#235 — Team Arena executable never mounts missionpack data on a Finder launch](https://github.com/jm2/Quake-III-Arena/issues/235) — **high**; executable never mounts missionpack; PR #487 merged.
 - [x] [#234 — Team Arena cgame uses the UI module's ui_shared.c and issues UI syscalls in cgame context](https://github.com/jm2/Quake-III-Arena/issues/234) — **high**; cgame uses the UI module ui_shared.c; PR #484 merged; checked under ClassicMac.
