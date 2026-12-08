@@ -176,6 +176,25 @@ int Cvar_Flags( const char *var_name ) {
 	return var->flags;
 }
 
+/*
+============
+Cvar_CountFlags
+
+The number of cvars with any of the flags
+============
+*/
+int Cvar_CountFlags( int flags ) {
+	cvar_t	*var;
+	int		count = 0;
+
+	for ( var = cvar_vars ; var ; var = var->next ) {
+		if ( var->flags & flags ) {
+			count++;
+		}
+	}
+	return count;
+}
+
 
 /*
 ============
