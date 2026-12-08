@@ -55,7 +55,7 @@ Columns:
 | Download-list truncation and path overwrite (CVE-2006-3324) | [`813a6ecd`](https://github.com/ioquake/ioq3/commit/813a6ecdc3b8572796a8a85b260b03e1c3d87ef4) | Partial traversal check, but non-atomic pair construction and mismatched pak-name counts remained | [`204fe36d`][c204fe36d] | Locally validates complete relative `.pk3` pairs, appends atomically, and skips missing name entries. The CVE record gives ioquake3 svn r804 and Auriemma's q3cfilevar advisory; `813a6ecd` is the June 2006 git commit for that report. The svn-to-git mapping is from the date and message | None yet for the refusals; `run_client_download_tmp_tests.sh` drives `CL_BeginDownload` with valid names only |
 | Server overwrite of protected client cvars (CVE-2006-3325) | [`7d51d75b`](https://github.com/ioquake/ioq3/commit/7d51d75b05a9593508040162709043516c0f2a17), [`a24ffc0d`](https://github.com/ioquake/ioq3/commit/a24ffc0dd544d9aabd99f9a0711401f0171195e0), [`8c3f3205`](https://github.com/ioquake/ioq3/commit/8c3f320504923906b074d84f0bfe13c7df92bc89) | Missing: `CL_SystemInfoChanged` set any cvar the server named | [#407][pr407] (for #39) | Locally ported: a server may create cvars and set systeminfo, server-created and user-created ones, but not a cvar the engine or a module registered without `CVAR_SYSTEMINFO` (retail's three prediction cvars excepted); protected cvars are refused | `run_cvar_systeminfo_tests.sh`, `run_protected_cvar_tests.sh` |
 | Auto-download content restrictions (CVE-2017-6903) | [`376267d5`](https://github.com/ioquake/ioq3/commit/376267d534476a875d8b9228149c4ee18b74a4fd), [`b173ac05`](https://github.com/ioquake/ioq3/commit/b173ac05993f634a42be3d3535e1b158de0c3372), [`f61fe5f6`](https://github.com/ioquake/ioq3/commit/f61fe5f6a0419ef4a88d46a128052f2e8352e85d) | Partial (#274): configs loaded from pk3s and VM writes had no extension restriction | [#324][pr324] (for #274), [#433][pr433]; protected cvars [#407][pr407] | Locally ported: `q3config.cfg` and `autoexec.cfg` never come from a pk3, and VM- and command-reachable writes, renames and removals refuse code and pak extensions. The native-DLL half does not apply, because the modules are linked statically | `run_fs_config_mutable_tests.sh`, `run_fs_write_ospath_tests.sh` |
-| Oversized/truncated PK3 entries | Local audit; [#36](https://github.com/jm2/Quake-III-Arena/issues/36) | ZIP-controlled unsigned size narrowed to `int`; unzip opens/reads were unchecked | [#197][pr197] through [#209][pr209], [#421][pr421] (for #413) | Locally rejects sizes above `INT_MAX - 1`, validates open/exact read, and cleans failure state; host fixtures cover the caps and truncation, a target run remains | `run_fs_zip_entry_tests.sh`, `run_fs_zip_tests.sh` |
+| Oversized/truncated PK3 entries | Local audit; [#36](https://github.com/jm2/Quake-III-Arena/issues/36) | ZIP-controlled unsigned size narrowed to `int`; unzip opens/reads were unchecked | [#197][pr197] through [#209][pr209], [#421][pr421] (for #413) | Locally rejects sizes above `INT_MAX - 1`, validates open/exact read, and cleans failure state; host fixtures cover the caps and truncation, and a downloaded pak mounts on Mac OS 9 | `run_fs_zip_entry_tests.sh`, `run_fs_zip_tests.sh` |
 | Server-controlled native cgame index | Local audit; [#40](https://github.com/jm2/Quake-III-Arena/issues/40) | Gamestate `clientNum` reached native `cgs.clientinfo[]` indexing unchecked | [`204fe36d`][c204fe36d]; tests and further indexes [#321][pr321], [#418][pr418] | Locally rejected outside `[0, MAX_CLIENTS)` | `run_client_gamestate_tests.sh` (gamestate fuzzing), `run_cgame_server_index_tests.sh` |
 | Configstring flood of clients still loading | [`189e8b33`](https://github.com/ioquake/ioq3/commit/189e8b33f31470ff4b0bef18634fc4332c99f776) (ioquake3 bug 2784; no CVE found) | Missing: every configstring change went to `CS_PRIMED` clients, and other players could overflow a slow loader's command queue | [#560][pr560] | Locally ported as ioquake3's `csUpdated`; a new gamestate also clears the marks | `run_server_userinfo_rate_tests.sh` (`LoadingClient`) |
 | Connectionless query and rcon amplification (CVE-2010-5077) | [`4056c903`](https://github.com/ioquake/ioq3/commit/4056c9035825b2c6ffef3378b4af78e7e70bb743), [`a3c7003d`](https://github.com/ioquake/ioq3/commit/a3c7003d9cdde316ef1dc4b2c76428f295b93491), [`7b154150`](https://github.com/ioquake/ioq3/commit/7b1541504216ce09ef2c7987eb5a7117a2125a5a); [#38](https://github.com/jm2/Quake-III-Arena/issues/38) | One global 10-a-second count covered only `getstatus` and rcon; `getinfo` and `getchallenge` were unlimited, and a global 500 msec gate let bad rcon lock out the admin | [#431][pr431] (for #38) | Fully ported, no longer partial: each source gets 10 `getstatus`, `getinfo`, `getchallenge` or rcon requests at once and one more a second; the queries share 10 at once and one more every 100 msec, and bad rcon passwords 10 at once and one more a second. Lookups are bounded. A correct rcon password is never locked out: when its address has used up its quota (a flood may spoof that address) or no bucket is free, it falls back on an allowance of 10 at once and one more a second that only correct passwords can use. As with ioquake3, when many players refresh the LAN list at once (32 players send 64 `getinfo`), some miss the server on the first pass and see it on the next refresh | `run_server_rate_limit_tests.sh` |
@@ -149,23 +149,18 @@ names it now.
 
 ## Security families still open
 
-- [#35](https://github.com/jm2/Quake-III-Arena/issues/35):
-  interpreted QVM validation and sandbox bounds. The loader, bytecode, runtime
-  and syscall checks are merged and wait on a retail QVM run on Mac OS 9.
-- [#36](https://github.com/jm2/Quake-III-Arena/issues/36): the PK3 entry
-  checks pass their host fixtures and wait on a Mac OS 9 run.
 - [#45](https://github.com/jm2/Quake-III-Arena/issues/45): the BSP checks
-  pass their host tests and wait on a Mac OS 9 run. Whether the renderer should
-  also check beforehand that a map fits in memory is undecided.
+  pass their host tests, and retail maps load on Mac OS 9. Whether the renderer
+  should also check beforehand that a map fits in memory is undecided.
 - [#37](https://github.com/jm2/Quake-III-Arena/issues/37) (closed) leaves a
   known limit: protocol 68 connections, which retail 1.32c peers need, cannot
   be bound to the challenge, and a Quake3e server's bare answer to a spoofed
-  bare `getchallenge` can talk a protocol 71 client down to them; protocol 71
-  awaits a Mac OS 9 interoperability test.
+  bare `getchallenge` can talk a protocol 71 client down to them.
 - The QVM libc still maps `Q_vsnprintf` to its historical unbounded
   `vsprintf`; native static modules use the bounded formatter.
 
-Closed since the first pass: #39 (protected cvars and engine commands,
+Closed since the first pass: #35 (interpreted QVM validation and sandbox
+bounds), #36 (PK3 entries), #39 (protected cvars and engine commands,
 [#407][pr407]), and #41 through #44 and #46 through #48 (RoQ, BMP/PCX/TGA,
 JPEG I/O, MD3/MD4, shader/skin/font, AAS and bot preprocessor bounds). Their
 PRs and runners are listed on each issue and in `docs/task.md`.
