@@ -1,7 +1,8 @@
 /* Issue #271: repeated donedl commands must not queue unbounded gamestate copies.
    Issue #314: reconnecting into a slot must release its download.
    Issue #326: slots that fill the server-wide queue budget must not get an honest client dropped.
-   Issue #337: shutting the server down must release downloads in progress. */
+   Issue #337: shutting the server down must release downloads in progress.
+   Messages queued behind a fragmented one must follow its last fragment, not wait behind newer ones. */
 #include "../code/server/server.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -10,6 +11,7 @@
 
 #define ZONE_BYTES ( 16 << 20 )	/* DEF_COMZONEMEGS: Z_Malloc failure is ERR_FATAL */
 #define QUEUE_CAP 4
+#define FRAGMENT_BYTES 1300	/* net_chan.c's FRAGMENT_SIZE */
 #define QUEUE_BUDGET ( 2 << 20 )
 #define FLOOD 1500
 #define SERVER_ID 4242
@@ -464,7 +466,7 @@ static void PinnedBudgetMapChange( void ) {
 /** The server retransmits a download block when the last acknowledges are held up past a second;
     32 slots holding the budget must not get the gamestate queued by donedl behind it refused. */
 static void PinnedBudgetDonedl( void ) {
-	client_t *cl = Connect( 1, 11 ); int block, blocks = DOWNLOAD_BYTES / MAX_DOWNLOAD_BLKSIZE, ack;
+	client_t *cl = Connect( 1, 11 ); int block, blocks = DOWNLOAD_BYTES / MAX_DOWNLOAD_BLKSIZE, ack, allocs, sequence;
 	allowDownload.integer = 1; referencedPaks = DOWNLOAD_PAK;
 	InitialGamestate( cl ); Drain( cl );
 	Packet( cl, SERVER_ID, cl->netchan.outgoingSequence - 1, "download " DOWNLOAD_PAK ".pk3", 1, qfalse );
@@ -483,9 +485,15 @@ static void PinnedBudgetDonedl( void ) {
 	Packet( cl, SERVER_ID, ack, va( "nextdl %i", blocks - 1 ), 1, qfalse );
 	Packet( cl, SERVER_ID, ack, va( "nextdl %i", blocks ), 1, qfalse );
 	Check( !cl->downloadName[0] && !openFiles, "end-of-file block completes the download" );
+	allocs = queueAllocs; sequence = cl->netchan.outgoingSequence;
 	Packet( cl, SERVER_ID, ack, "donedl", 1, qfalse );
-	Check( cl->state == CS_PRIMED && Queued( cl ) == 1, "donedl queues the gamestate instead of dropping the client" );
-	Drain( cl ); Packet( cl, SERVER_ID, cl->netchan.outgoingSequence - 1, NULL, 0, qtrue );
+	Check( cl->state == CS_PRIMED && queueAllocs == allocs + 1, "donedl queues the gamestate instead of dropping the client" );
+	// queueing it sends the block's other fragment, so the gamestate is on its way
+	Check( cl->netchan.unsentFragments && !Queued( cl ) && cl->netchan.outgoingSequence == sequence + 1,
+	       "the gamestate follows the block's last fragment" );
+	Drain( cl );
+	Check( cl->netchan.outgoingSequence == sequence + 2, "the gamestate was sent" );
+	Packet( cl, SERVER_ID, sequence + 1, NULL, 0, qtrue );
 	Check( cl->state == CS_ACTIVE && begins == 1 && !disconnects, "client enters the world" );
 	puts( "filled queue budget does not drop a client finishing a download" );
 }
@@ -507,6 +515,49 @@ static void BudgetPlusFirstMessages( void ) {
 	       "the 160th message is refused" );
 	Check( QueuedTotal() == 158, "dropping the slot frees its message" );
 	puts( "the queue budget plus each slot's first message is the most the zone holds" );
+}
+/** Give the client a few long reliable commands and the snapshot that carries them, sent up to its last fragment. */
+static void SnapshotToLastFragment( client_t *cl ) {
+	char text[MAX_STRING_CHARS]; int i;
+	for ( i = 0; i < 4; i++ ) {
+		Com_sprintf( text, sizeof(text), "cs %i \"%.1000s\"", i, sv.configstrings[i] ); ServerCommand( cl, text );
+	}
+	SV_SendClientSnapshot( cl );
+	while ( cl->netchan.unsentLength - cl->netchan.unsentFragmentStart >= FRAGMENT_BYTES ) SV_Netchan_TransmitNextFragment( cl );
+	Check( cl->netchan.unsentFragments && cl->netchan.unsentFragmentStart && !Queued( cl ), "a snapshot with one fragment left" );
+}
+/** Queueing a message sends a fragment of the one before it. If that is the last fragment, the queued message has
+    to follow at once: the server sends a client with no unsent fragments a new snapshot, which would go first. */
+static void QueuedBehindLastFragment( void ) {
+	client_t *cl = Connect( 1, 11 ); int snapshot, sequence;
+	InitialGamestate( cl ); Drain( cl );
+	Packet( cl, SERVER_ID, cl->netchan.outgoingSequence - 1, NULL, 0, qtrue );
+	SV_SendClientSnapshot( cl ); snapshot = cl->netchan.outgoingSequence - 1;
+	Check( cl->state == CS_ACTIVE && !cl->netchan.unsentFragments, "active client gets whole snapshots" );
+	SnapshotToLastFragment( cl ); sequence = cl->netchan.outgoingSequence;
+	sv.serverId = sv.restartedServerId = SERVER_ID + 1; cl->state = CS_CONNECTED;	// SV_SpawnServer
+	Packet( cl, SERVER_ID, snapshot, NULL, 0, qtrue );
+	Check( cl->state == CS_PRIMED && queueAllocs == 1 && cl->netchan.outgoingSequence == sequence + 1,
+	       "map change queues the gamestate and sends the snapshot's last fragment" );
+	Check( cl->netchan.unsentFragments && !Queued( cl ), "the gamestate follows the last fragment" );
+	Drain( cl );
+	Check( cl->netchan.outgoingSequence == sequence + 2, "the gamestate is the next message" );
+	Packet( cl, sv.serverId, sequence + 1, NULL, 0, qtrue );
+	Check( cl->state == CS_ACTIVE && begins == 2 && !disconnects, "client enters the new map" );
+	puts( "a gamestate queued at a message's last fragment is sent next" );
+}
+/** Several short messages queued behind a fragmented one all follow it: the first leaves no fragments to send. */
+static void ShortQueuedMessages( void ) {
+	client_t *cl = Connect( 1, 11 ); int i, sequence; byte data[64]; msg_t msg;
+	InitialGamestate( cl ); sequence = cl->netchan.outgoingSequence;
+	for ( i = 1; i <= 3; i++ ) {
+		MSG_Init( &msg, data, sizeof(data) ); MSG_WriteLong( &msg, 0 );
+		SV_Netchan_Transmit( cl, &msg );
+		Check( Queued( cl ) == i && cl->netchan.outgoingSequence == sequence, "queued behind the gamestate" );
+	}
+	Drain( cl );
+	Check( !Queued( cl ) && cl->netchan.outgoingSequence == sequence + 4, "every queued message was sent" );
+	puts( "short messages queued behind a gamestate are all sent" );
 }
 /** Final messages queued behind a fragment train are released with the client array. */
 static void Shutdown( void ) {
@@ -570,7 +621,9 @@ int main( int argc, char **argv ) {
 	case 14: PureVidRestart(); break;
 	case 15: MapRestartStaleServerId(); break;
 	case 16: ChainedNextdl(); break;
-	default: Check( 0, "usage: server-donedl-tests <0-16>" );
+	case 17: QueuedBehindLastFragment(); break;
+	case 18: ShortQueuedMessages(); break;
+	default: Check( 0, "usage: server-donedl-tests <0-18>" );
 	}
 	return 0;
 }

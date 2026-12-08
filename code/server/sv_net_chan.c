@@ -154,36 +154,39 @@ void SV_Netchan_FreeQueue( client_t *client ) {
 /*
 =================
 SV_Netchan_TransmitNextFragment
+
+Once the last fragment is sent, the queued messages follow, up to one that is
+itself fragmented.  So messages are only ever queued behind unsent fragments,
+which is all that SV_Netchan_Transmit and SV_SendClientMessages look at.
 =================
 */
 void SV_Netchan_TransmitNextFragment( client_t *client ) {
+	netchan_buffer_t *netbuf;
+
+	// make sure the netchan queue has been properly initialized (you never know)
+	if (!client->netchan_end_queue) {
+		Com_Error(ERR_DROP, "netchan queue is not properly initialized in SV_Netchan_TransmitNextFragment\n");
+	}
+
 	Netchan_TransmitNextFragment( &client->netchan );
-	if (!client->netchan.unsentFragments)
-	{
-		// make sure the netchan queue has been properly initialized (you never know)
-		if (!client->netchan_end_queue) {
-			Com_Error(ERR_DROP, "netchan queue is not properly initialized in SV_Netchan_TransmitNextFragment\n");
+
+	while ( !client->netchan.unsentFragments && client->netchan_start_queue ) {
+		Com_DPrintf("#462 Netchan_TransmitNextFragment: popping a queued message for transmit\n");
+		netbuf = client->netchan_start_queue;
+		if ( client->netchan.compat ) {
+			SV_Netchan_Encode( client, &netbuf->msg );
 		}
-		// the last fragment was transmitted, check wether we have queued messages
-		if (client->netchan_start_queue) {
-			netchan_buffer_t *netbuf;
-			Com_DPrintf("#462 Netchan_TransmitNextFragment: popping a queued message for transmit\n");
-			netbuf = client->netchan_start_queue;
-			if ( client->netchan.compat ) {
-				SV_Netchan_Encode( client, &netbuf->msg );
-			}
-			Netchan_Transmit( &client->netchan, netbuf->msg.cursize, netbuf->msg.data );
-			// pop from queue
-			client->netchan_start_queue = netbuf->next;
-			if (!client->netchan_start_queue) {
-				Com_DPrintf("#462 Netchan_TransmitNextFragment: emptied queue\n");
-				client->netchan_end_queue = &client->netchan_start_queue;
-			}
-			else
-				Com_DPrintf("#462 Netchan_TransmitNextFragment: remaining queued message\n");
-			Z_Free(netbuf);
-		} 
-	}	
+		Netchan_Transmit( &client->netchan, netbuf->msg.cursize, netbuf->msg.data );
+		// pop from queue
+		client->netchan_start_queue = netbuf->next;
+		if (!client->netchan_start_queue) {
+			Com_DPrintf("#462 Netchan_TransmitNextFragment: emptied queue\n");
+			client->netchan_end_queue = &client->netchan_start_queue;
+		}
+		else
+			Com_DPrintf("#462 Netchan_TransmitNextFragment: remaining queued message\n");
+		Z_Free(netbuf);
+	}
 }
 
 
@@ -237,8 +240,9 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg) {	//int length, const by
 		// insert it in the queue, the message will be encoded and sent later
 		*client->netchan_end_queue = netbuf;
 		client->netchan_end_queue = &(*client->netchan_end_queue)->next;
-		// emit the next fragment of the current message for now
-		Netchan_TransmitNextFragment(&client->netchan);
+		// emit the next fragment of the current message for now; if it is the
+		// last one, the queue must follow it, or later messages would overtake it
+		SV_Netchan_TransmitNextFragment( client );
 	} else {
 		// protocol 71's challenge checksum replaces the XOR encoding
 		if ( client->netchan.compat ) {
