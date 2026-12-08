@@ -43,6 +43,11 @@ int Cvar_Flags(const char *name) {
           "only the delivered keys are looked up");
     return !strcmp(name, "fs_game") ? CVAR_INIT | CVAR_SYSTEMINFO : CVAR_SYSTEMINFO;
 }
+int Cvar_CountFlags(int flags) {
+    (void)flags;
+    Check(0, "no systeminfo cvar is created");
+    return 0;
+}
 cvar_t *Cvar_Get(const char *name, const char *value, int flags) {
     (void)name; (void)value; (void)flags;
     Check(0, "no systeminfo cvar is created");
