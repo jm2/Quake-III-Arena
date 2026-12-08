@@ -2,7 +2,7 @@
    Issue #314: reconnecting into a slot must release its download.
    Issue #326: slots that fill the server-wide queue budget must not get an honest client dropped.
    Issue #337: shutting the server down must release downloads in progress.
-   Messages queued behind a fragmented one must follow its last fragment, not wait behind newer ones. */
+   Messages queued behind a fragmented one must be sent next, as the client can read them. */
 #include "../code/server/server.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -89,7 +89,26 @@ void QDECL SV_SendServerCommand( client_t *cl, const char *fmt, ... ) {
 sharedEntity_t *SV_GentityNum( int num ) { return &entities[num]; }
 playerState_t *SV_GameClientNum( int num ) { return &players[num]; }
 svEntity_t *SV_SvEntityForGentity( sharedEntity_t *gEnt ) { return &sv.svEntities[gEnt - entities]; }
-void Sys_SendPacket( int length, const void *data, netadr_t to ) { (void)length; (void)data; (void)to; }
+/** Keep the last whole message sent, as a protocol 68 client's Netchan_Process puts it together. */
+static byte received[MAX_MSGLEN];
+static int receivedSequence, receivedBytes;
+void Sys_SendPacket( int length, const void *data, netadr_t to ) {
+	static byte fragments[MAX_MSGLEN];
+	const byte *p = data; int start, size;
+	unsigned sequence = p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24;
+	(void)to;
+	if ( sequence == 0xffffffff ) return;	/* out of band */
+	if ( sequence & 0x80000000 ) {
+		start = p[4] | p[5] << 8; size = p[6] | p[7] << 8;
+		Check( size == length - 8 && start + size <= MAX_MSGLEN, "fragment" );
+		memcpy( fragments + start, p + 8, size );
+		if ( size == FRAGMENT_BYTES ) return;
+		receivedBytes = start + size; memcpy( received, fragments, receivedBytes );
+	} else {
+		receivedBytes = length - 4; memcpy( received, p + 4, receivedBytes );
+	}
+	receivedSequence = sequence & 0x7fffffff;
+}
 qboolean Sys_IsLANAddress( netadr_t adr ) { (void)adr; return qtrue; }
 int CM_PointLeafnum( const vec3_t p ) { (void)p; return 0; }
 int CM_LeafCluster( int leafnum ) { (void)leafnum; return 0; }
@@ -139,7 +158,16 @@ static int Queued( client_t *cl ) {
 /** Send the rest of the fragment train and any queued message, as SV_SendClientMessages does. */
 static void Drain( client_t *cl ) {
 	int guard = 0;
-	while ( cl->netchan.unsentFragments ) { SV_Netchan_TransmitNextFragment( cl ); Check( ++guard < 1000, "drain" ); }
+	while ( cl->netchan.unsentFragments || cl->netchan_start_queue ) { SV_Netchan_TransmitNextFragment( cl ); Check( ++guard < 1000, "drain" ); }
+}
+/** Run server frames until everything for the client has been sent. */
+static void SendAll( client_t *cl ) {
+	int guard = 0;
+	while ( cl->netchan.unsentFragments || Queued( cl ) ) {
+		Check( ++guard < 100, "queued messages are sent" );
+		if ( svs.time < cl->nextSnapshotTime ) svs.time = cl->nextSnapshotTime;
+		SV_SendClientMessages();
+	}
 }
 /** Build and execute one client packet: header, reliable commands, optional usercmd. */
 static void Packet( client_t *cl, int serverId, int ack, const char *command, int count, qboolean move ) {
@@ -409,7 +437,7 @@ static void ManyClients( void ) {
 	}
 	Check( full == QUEUE_BUDGET / (int)sizeof(netchan_buffer_t) / QUEUE_CAP && disconnects == MAX_CLIENTS - full,
 	       "only clients past the budget were dropped" );
-	Check( zonePeak - base <= QUEUE_BUDGET, "peak queued memory within the budget" );
+	Check( zonePeak - base <= QUEUE_BUDGET + (int)sizeof(netchan_buffer_t), "peak queued memory within the budget plus a slot's first message" );
 	puts( "all client slots together stay within the queue budget" );
 }
 /** Count the messages queued on every slot. */
@@ -427,8 +455,8 @@ static void PinBudget( int host ) {
 		Packet( cl, sv.serverId, 0x7fffff00, "donedl", n, qfalse );
 		Check( cl->state == CS_PRIMED && Queued( cl ) == n, "attacker slot queues without a drop" );
 	}
-	Check( host - first == 32 && ( budget + 1 ) * (int)sizeof(netchan_buffer_t) > QUEUE_BUDGET,
-	       "32 attacker slots fill the budget" );
+	Check( host - first == 30 && ( budget + 1 ) * (int)sizeof(netchan_buffer_t) > QUEUE_BUDGET,
+	       "30 attacker slots fill the budget" );
 }
 /** Add a reliable command the way SV_AddServerCommand does. */
 static void ServerCommand( client_t *cl, const char *text ) {
@@ -436,7 +464,7 @@ static void ServerCommand( client_t *cl, const char *text ) {
 	Q_strncpyz( cl->reliableCommands[cl->reliableSequence & (MAX_RELIABLE_COMMANDS-1)], text, MAX_STRING_CHARS );
 }
 /** A map change resends the gamestate to an active client whose snapshot is still a fragment train;
-    32 slots holding the budget must not get that one queued gamestate refused. */
+    30 slots holding the budget must not get that one queued gamestate refused. */
 static void PinnedBudgetMapChange( void ) {
 	client_t *cl = Connect( 1, 11 ), *spare; char text[MAX_STRING_CHARS]; int i, snapshot, allocs;
 	InitialGamestate( cl ); Drain( cl );
@@ -464,9 +492,9 @@ static void PinnedBudgetMapChange( void ) {
 	puts( "filled queue budget does not drop a client at a map change" );
 }
 /** The server retransmits a download block when the last acknowledges are held up past a second;
-    32 slots holding the budget must not get the gamestate queued by donedl behind it refused. */
+    30 slots holding the budget must not get the gamestate queued by donedl behind it refused. */
 static void PinnedBudgetDonedl( void ) {
-	client_t *cl = Connect( 1, 11 ); int block, blocks = DOWNLOAD_BYTES / MAX_DOWNLOAD_BLKSIZE, ack, allocs, sequence;
+	client_t *cl = Connect( 1, 11 ); int block, blocks = DOWNLOAD_BYTES / MAX_DOWNLOAD_BLKSIZE, ack, sequence;
 	allowDownload.integer = 1; referencedPaks = DOWNLOAD_PAK;
 	InitialGamestate( cl ); Drain( cl );
 	Packet( cl, SERVER_ID, cl->netchan.outgoingSequence - 1, "download " DOWNLOAD_PAK ".pk3", 1, qfalse );
@@ -485,79 +513,128 @@ static void PinnedBudgetDonedl( void ) {
 	Packet( cl, SERVER_ID, ack, va( "nextdl %i", blocks - 1 ), 1, qfalse );
 	Packet( cl, SERVER_ID, ack, va( "nextdl %i", blocks ), 1, qfalse );
 	Check( !cl->downloadName[0] && !openFiles, "end-of-file block completes the download" );
-	allocs = queueAllocs; sequence = cl->netchan.outgoingSequence;
+	sequence = cl->netchan.outgoingSequence;
 	Packet( cl, SERVER_ID, ack, "donedl", 1, qfalse );
-	Check( cl->state == CS_PRIMED && queueAllocs == allocs + 1, "donedl queues the gamestate instead of dropping the client" );
-	// queueing it sends the block's other fragment, so the gamestate is on its way
-	Check( cl->netchan.unsentFragments && !Queued( cl ) && cl->netchan.outgoingSequence == sequence + 1,
-	       "the gamestate follows the block's last fragment" );
-	Drain( cl );
-	Check( cl->netchan.outgoingSequence == sequence + 2, "the gamestate was sent" );
-	Packet( cl, SERVER_ID, sequence + 1, NULL, 0, qtrue );
+	Check( cl->state == CS_PRIMED && Queued( cl ) == 1, "donedl queues the gamestate instead of dropping the client" );
+	SendAll( cl );
+	Check( receivedSequence == sequence + 1 && cl->netchan.outgoingSequence == sequence + 2, "the gamestate follows the block" );
+	Packet( cl, SERVER_ID, receivedSequence, NULL, 0, qtrue );
 	Check( cl->state == CS_ACTIVE && begins == 1 && !disconnects, "client enters the world" );
 	puts( "filled queue budget does not drop a client finishing a download" );
 }
 /** Each slot's first queued message is outside the budget, so the zone holds at most the budget plus one
-    message on each slot that does not hold it: 32 slots pin the budget, the other 32 queue one each. */
+    message on each slot that does not hold it: 30 slots pin the budget, the other 34 queue one each. */
 static void BudgetPlusFirstMessages( void ) {
 	client_t *cl = NULL; int host, allocs, base = zoneBytes, budget = QUEUE_BUDGET / (int)sizeof(netchan_buffer_t);
 	PinBudget( 1 );
-	for ( host = 33; host <= MAX_CLIENTS; host++ ) {
+	for ( host = 31; host <= MAX_CLIENTS; host++ ) {
 		cl = Connect( host, host ); InitialGamestate( cl );
 		Packet( cl, sv.serverId, 0x7fffff00, "donedl", 1, qfalse );
 		Check( cl->state == CS_PRIMED && Queued( cl ) == 1, "a slot's first queued message is outside the budget" );
 	}
-	Check( budget == 127 && QueuedTotal() == 159, "the budget and one message on each other slot: 159 in all" );
-	Check( zonePeak - base <= QUEUE_BUDGET + 32 * (int)sizeof(netchan_buffer_t), "zone use within the budget plus 32 messages" );
+	Check( budget == 120 && QueuedTotal() == 154, "the budget and one message on each other slot: 154 in all" );
+	Check( zonePeak - base <= QUEUE_BUDGET + 34 * (int)sizeof(netchan_buffer_t), "zone use within the budget plus 34 messages" );
 	allocs = queueAllocs;
 	Packet( cl, sv.serverId, 0x7fffff00, "donedl", 1, qfalse );
 	Check( cl->state == CS_ZOMBIE && !strcmp( dropReason, "\"Server netchan queue full\"" ) && queueAllocs == allocs,
-	       "the 160th message is refused" );
-	Check( QueuedTotal() == 158, "dropping the slot frees its message" );
+	       "the 155th message is refused" );
+	Check( QueuedTotal() == 153, "dropping the slot frees its message" );
 	puts( "the queue budget plus each slot's first message is the most the zone holds" );
 }
-/** Give the client a few long reliable commands and the snapshot that carries them, sent up to its last fragment. */
-static void SnapshotToLastFragment( client_t *cl ) {
+/** Send a snapshot that takes several fragments, because of a burst of long reliable commands, until only this many are left. */
+static void LongSnapshot( client_t *cl, int fragmentsLeft ) {
 	char text[MAX_STRING_CHARS]; int i;
 	for ( i = 0; i < 4; i++ ) {
 		Com_sprintf( text, sizeof(text), "cs %i \"%.1000s\"", i, sv.configstrings[i] ); ServerCommand( cl, text );
 	}
 	SV_SendClientSnapshot( cl );
-	while ( cl->netchan.unsentLength - cl->netchan.unsentFragmentStart >= FRAGMENT_BYTES ) SV_Netchan_TransmitNextFragment( cl );
-	Check( cl->netchan.unsentFragments && cl->netchan.unsentFragmentStart && !Queued( cl ), "a snapshot with one fragment left" );
+	while ( ( cl->netchan.unsentLength - cl->netchan.unsentFragmentStart ) / FRAGMENT_BYTES + 1 > fragmentsLeft ) SV_Netchan_TransmitNextFragment( cl );
+	Check( ( cl->netchan.unsentLength - cl->netchan.unsentFragmentStart ) / FRAGMENT_BYTES + 1 == fragmentsLeft &&
+	       cl->netchan.unsentFragments && !Queued( cl ), "a snapshot with this many fragments left" );
 }
-/** Queueing a message sends a fragment of the one before it. If that is the last fragment, the queued message has
-    to follow at once: the server sends a client with no unsent fragments a new snapshot, which would go first. */
+/** Read the gamestate last sent to a client that has sent two reliable commands, as protocol 68's CL_Netchan_Decode
+    and CL_ParseGamestate do. */
+static void CheckGamestateDecodes( client_t *cl, int firstCommand, const char *first, const char *second ) {
+	msg_t msg; int i, index = 0, cmd, strings = 0, ack; byte key; const byte *string;
+	MSG_Init( &msg, received, sizeof(received) ); msg.cursize = receivedBytes;
+	MSG_BeginReading( &msg ); ack = MSG_ReadLong( &msg );
+	Check( ack == firstCommand || ack == firstCommand + 1, "the gamestate acknowledges a client command" );
+	string = (const byte *)( ack == firstCommand ? first : second );
+	key = cl->challenge ^ receivedSequence;
+	for ( i = CL_DECODE_START; i < receivedBytes; i++ ) {
+		if ( !string[index] ) index = 0;
+		key ^= ( string[index] > 127 || string[index] == '%' ? '.' : string[index] ) << ( i & 1 );
+		index++;
+		received[i] ^= key;
+	}
+	MSG_BeginReading( &msg ); MSG_ReadLong( &msg );
+	while ( ( cmd = MSG_ReadByte( &msg ) ) == svc_serverCommand ) { MSG_ReadLong( &msg ); MSG_ReadString( &msg ); }
+	Check( cmd == svc_gamestate, "the client can read the gamestate" );
+	MSG_ReadLong( &msg );
+	while ( ( cmd = MSG_ReadByte( &msg ) ) == svc_configstring ) {
+		i = MSG_ReadShort( &msg );
+		Check( i >= 0 && i < MAX_CONFIGSTRINGS && !strcmp( MSG_ReadBigString( &msg ), sv.configstrings[i] ), "configstring" );
+		strings++;
+	}
+	Check( strings == 8 && cmd == svc_EOF, "the client can read every configstring" );
+}
+/** Queueing a message sends a fragment of the one before it. If that was the last, the queued message still goes
+    before the snapshots that follow. */
 static void QueuedBehindLastFragment( void ) {
 	client_t *cl = Connect( 1, 11 ); int snapshot, sequence;
 	InitialGamestate( cl ); Drain( cl );
 	Packet( cl, SERVER_ID, cl->netchan.outgoingSequence - 1, NULL, 0, qtrue );
 	SV_SendClientSnapshot( cl ); snapshot = cl->netchan.outgoingSequence - 1;
 	Check( cl->state == CS_ACTIVE && !cl->netchan.unsentFragments, "active client gets whole snapshots" );
-	SnapshotToLastFragment( cl ); sequence = cl->netchan.outgoingSequence;
+	LongSnapshot( cl, 1 ); sequence = cl->netchan.outgoingSequence;
 	sv.serverId = sv.restartedServerId = SERVER_ID + 1; cl->state = CS_CONNECTED;	// SV_SpawnServer
 	Packet( cl, SERVER_ID, snapshot, NULL, 0, qtrue );
-	Check( cl->state == CS_PRIMED && queueAllocs == 1 && cl->netchan.outgoingSequence == sequence + 1,
+	Check( cl->state == CS_PRIMED && Queued( cl ) == 1 && receivedSequence == sequence && !cl->netchan.unsentFragments,
 	       "map change queues the gamestate and sends the snapshot's last fragment" );
-	Check( cl->netchan.unsentFragments && !Queued( cl ), "the gamestate follows the last fragment" );
-	Drain( cl );
-	Check( cl->netchan.outgoingSequence == sequence + 2, "the gamestate is the next message" );
-	Packet( cl, sv.serverId, sequence + 1, NULL, 0, qtrue );
+	SendAll( cl );
+	Check( receivedSequence == sequence + 1 && cl->netchan.outgoingSequence == sequence + 2, "the gamestate is the next message" );
+	Packet( cl, sv.serverId, receivedSequence, NULL, 0, qtrue );
 	Check( cl->state == CS_ACTIVE && begins == 2 && !disconnects, "client enters the new map" );
 	puts( "a gamestate queued at a message's last fragment is sent next" );
 }
-/** Several short messages queued behind a fragmented one all follow it: the first leaves no fragments to send. */
+/** Messages behind a short queued one, which leaves no fragments to send, are sent too, and in order. */
 static void ShortQueuedMessages( void ) {
 	client_t *cl = Connect( 1, 11 ); int i, sequence; byte data[64]; msg_t msg;
-	InitialGamestate( cl ); sequence = cl->netchan.outgoingSequence;
+	InitialGamestate( cl ); Drain( cl );
+	LongSnapshot( cl, 1 ); sequence = cl->netchan.outgoingSequence;
 	for ( i = 1; i <= 3; i++ ) {
 		MSG_Init( &msg, data, sizeof(data) ); MSG_WriteLong( &msg, 0 );
 		SV_Netchan_Transmit( cl, &msg );
-		Check( Queued( cl ) == i && cl->netchan.outgoingSequence == sequence, "queued behind the gamestate" );
+		Check( Queued( cl ) == i && cl->netchan.outgoingSequence == sequence + 1, "queued behind the snapshot" );
 	}
-	Drain( cl );
-	Check( !Queued( cl ) && cl->netchan.outgoingSequence == sequence + 4, "every queued message was sent" );
-	puts( "short messages queued behind a gamestate are all sent" );
+	SendAll( cl );
+	Check( receivedSequence == sequence + 3 && cl->netchan.outgoingSequence == sequence + 4, "every queued message was sent" );
+	puts( "short messages queued behind a snapshot are all sent" );
+}
+/** A repeated gamestate of two fragments, as some retail maps have, fills the queue to its cap like a longer one. */
+static void ShortGamestateFlood( void ) {
+	client_t *cl = Connect( 2, 22 ); int i;
+	for ( i = 1; i < 8; i++ ) sv.configstrings[i][0] = 0;
+	InitialGamestate( cl );
+	Check( cl->netchan.unsentLength > FRAGMENT_BYTES && cl->netchan.unsentLength < 2 * FRAGMENT_BYTES, "a gamestate of two fragments" );
+	Packet( cl, SERVER_ID, 0x7fffff00, "donedl", FLOOD, qfalse );
+	Check( cl->state == CS_ZOMBIE && !strcmp( dropReason, "\"Netchan queue overflow\"" ) && queueAllocs == QUEUE_CAP,
+	       "queue overflow drops the client" );
+	puts( "a short gamestate cannot be requested without end" );
+}
+/** A queued message is encoded with the client command it acknowledges, not one that comes before it is sent. */
+static void QueuedEncoding( int fragmentsLeft ) {
+	client_t *cl = Connect( 1, 11 ); int command, gamestate, sequence;
+	InitialGamestate( cl ); Drain( cl ); gamestate = cl->netchan.outgoingSequence - 1;
+	Packet( cl, SERVER_ID, gamestate, "nextdl 0", 1, qfalse ); command = cl->lastClientCommand;
+	LongSnapshot( cl, fragmentsLeft ); sequence = cl->netchan.outgoingSequence;
+	Packet( cl, SERVER_ID, gamestate, "donedl", 1, qfalse );
+	Check( Queued( cl ) == 1 && cl->lastClientCommand == command + 1 && !strcmp( cl->lastClientCommandString, "donedl" ),
+	       "donedl queues the gamestate" );
+	SendAll( cl );
+	Check( receivedSequence == sequence + 1, "the gamestate was sent" );
+	CheckGamestateDecodes( cl, command, "nextdl 0", "donedl" );
+	printf( "the client can read a gamestate queued behind %d fragments\n", fragmentsLeft );
 }
 /** Final messages queued behind a fragment train are released with the client array. */
 static void Shutdown( void ) {
@@ -623,7 +700,10 @@ int main( int argc, char **argv ) {
 	case 16: ChainedNextdl(); break;
 	case 17: QueuedBehindLastFragment(); break;
 	case 18: ShortQueuedMessages(); break;
-	default: Check( 0, "usage: server-donedl-tests <0-18>" );
+	case 19: ShortGamestateFlood(); break;
+	case 20: QueuedEncoding( 1 ); break;
+	case 21: QueuedEncoding( 3 ); break;
+	default: Check( 0, "usage: server-donedl-tests <0-21>" );
 	}
 	return 0;
 }

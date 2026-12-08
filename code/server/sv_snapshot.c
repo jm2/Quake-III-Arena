@@ -671,10 +671,12 @@ void SV_SendClientMessages( void ) {
 		}
 
 		// send additional message fragments if the last message
-		// was too large to send at once
-		if ( c->netchan.unsentFragments ) {
+		// was too large to send at once, and then what is queued behind it
+		if ( c->netchan.unsentFragments || c->netchan_start_queue ) {
 			c->nextSnapshotTime = svs.time + 
-				SV_RateMsec( c, c->netchan.unsentLength - c->netchan.unsentFragmentStart );
+				SV_RateMsec( c, c->netchan.unsentFragments ?
+					c->netchan.unsentLength - c->netchan.unsentFragmentStart :
+					c->netchan_start_queue->msg.cursize );
 			SV_Netchan_TransmitNextFragment( c );
 			continue;
 		}
