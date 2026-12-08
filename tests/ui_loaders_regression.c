@@ -85,6 +85,7 @@ void *Z_Malloc( int size ) {
 	EngineCheck( zoneLive <= ZONE_BUDGET, "the filesystem stays within the zone budget" );
 	return p + 2;
 }
+void *Z_TryTagMalloc( int size, int tag ) { (void)tag; return Z_Malloc( size ); }
 void Z_Free( void *ptr ) {
 	long *p = (long *)ptr - 2;
 

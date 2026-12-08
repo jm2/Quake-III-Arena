@@ -126,6 +126,7 @@ void *Z_Malloc(int size) {
     zoneLive++;
     return p;
 }
+void *Z_TryTagMalloc(int size, int tag) { (void)tag; return Z_Malloc(size); }
 void Z_Free(void *p) {
     Check(p != NULL, "zone free of NULL");
     zoneLive--;

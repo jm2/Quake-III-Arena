@@ -55,6 +55,7 @@ void *Z_Malloc(int size) {
     return p;
 }
 void *S_Malloc(int size) { return Z_Malloc(size); }
+void *Z_TryTagMalloc(int size, int tag) { (void)tag; return Z_Malloc(size); }
 void Z_Free(void *p) { free(p); }
 char *CopyString(const char *in) {
     char *out = Z_Malloc((int)strlen(in) + 1);

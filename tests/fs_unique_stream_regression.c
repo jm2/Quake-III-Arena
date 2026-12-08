@@ -84,6 +84,7 @@ void *Z_Malloc(int size) {
 	return NULL;
 }
 
+void *Z_TryTagMalloc(int size, int tag) { (void)tag; return Z_Malloc(size); }
 void Z_Free(void *p) {
 	int i;
 	for (i = 0; i < MAX_OWNERS; i++) {
