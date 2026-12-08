@@ -2287,8 +2287,10 @@ static pack_t *FS_LoadZipFile( char *zipfile, const char *basename )
 
 	packBytes = sizeof( pack_t ) + i * sizeof(fileInPack_t *);
 	pack = Z_TryTagMalloc( packBytes, TAG_GENERAL );
-	if (!pack)
+	if (!pack) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: not using %s: no room for its file list\n", zipfile );
 		goto invalid;
+	}
 	Com_Memset( pack, 0, packBytes );
 	pack->indexBytes = indexBytes + packBytes;
 	pack->hashSize = i;
