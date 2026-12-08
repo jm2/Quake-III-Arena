@@ -767,6 +767,10 @@ void SV_FinalMessage( char *message ) {
 				// force a snapshot to be sent
 				cl->nextSnapshotTime = -1;
 				SV_SendClientSnapshot( cl );
+				// and all of it, with whatever was still to be sent before it
+				while ( cl->netchan.unsentFragments || cl->netchan_start_queue ) {
+					SV_Netchan_TransmitNextFragment( cl );
+				}
 			}
 		}
 	}

@@ -80,11 +80,13 @@ int VM_CallArgs( vm_t *vm, int callNum, const int *args, int argCount ) {
 	return 0;
 }
 char *VM_CheckedExplicitString( vm_t *vm, int value, qboolean nullable ) { (void)vm; (void)nullable; Check( !value, "denied" ); return NULL; }
-/** Keep the reason sent with the disconnect command. */
+/** Keep the reason sent with the disconnect command, and send the one at shutdown. */
+static void ServerCommand( client_t *cl, const char *text );
 void QDECL SV_SendServerCommand( client_t *cl, const char *fmt, ... ) {
 	char text[MAX_STRING_CHARS]; va_list ap;
 	va_start( ap, fmt ); vsnprintf( text, sizeof(text), fmt, ap ); va_end( ap );
 	if ( cl && !strncmp( text, "disconnect ", 11 ) ) Q_strncpyz( dropReason, text + 11, sizeof(dropReason) );
+	if ( cl && !strcmp( text, "disconnect" ) ) ServerCommand( cl, text );
 }
 sharedEntity_t *SV_GentityNum( int num ) { return &entities[num]; }
 playerState_t *SV_GameClientNum( int num ) { return &players[num]; }
@@ -162,11 +164,13 @@ static void Drain( client_t *cl ) {
 }
 /** Run server frames until everything for the client has been sent. */
 static void SendAll( client_t *cl ) {
-	int guard = 0;
+	int guard = 0, size;
 	while ( cl->netchan.unsentFragments || Queued( cl ) ) {
 		Check( ++guard < 100, "queued messages are sent" );
 		if ( svs.time < cl->nextSnapshotTime ) svs.time = cl->nextSnapshotTime;
+		size = cl->netchan.unsentFragments ? cl->netchan.unsentLength - cl->netchan.unsentFragmentStart : cl->netchan_start_queue->msg.cursize;
 		SV_SendClientMessages();
+		Check( cl->nextSnapshotTime - svs.time == ( ( size > 1500 ? 1500 : size ) + 48 ) * 1000 / cl->rate, "sent at the client's rate" );
 	}
 }
 /** Build and execute one client packet: header, reliable commands, optional usercmd. */
@@ -552,22 +556,29 @@ static void LongSnapshot( client_t *cl, int fragmentsLeft ) {
 	Check( ( cl->netchan.unsentLength - cl->netchan.unsentFragmentStart ) / FRAGMENT_BYTES + 1 == fragmentsLeft &&
 	       cl->netchan.unsentFragments && !Queued( cl ), "a snapshot with this many fragments left" );
 }
-/** Read the gamestate last sent to a client that has sent two reliable commands, as protocol 68's CL_Netchan_Decode
-    and CL_ParseGamestate do. */
-static void CheckGamestateDecodes( client_t *cl, int firstCommand, const char *first, const char *second ) {
-	msg_t msg; int i, index = 0, cmd, strings = 0, ack; byte key; const byte *string;
+/** The client command number that the last message sent acknowledges. */
+static int Acknowledges( void ) {
+	msg_t msg;
 	MSG_Init( &msg, received, sizeof(received) ); msg.cursize = receivedBytes;
-	MSG_BeginReading( &msg ); ack = MSG_ReadLong( &msg );
-	Check( ack == firstCommand || ack == firstCommand + 1, "the gamestate acknowledges a client command" );
-	string = (const byte *)( ack == firstCommand ? first : second );
-	key = cl->challenge ^ receivedSequence;
+	MSG_BeginReading( &msg ); return MSG_ReadLong( &msg );
+}
+/** Start reading the last message sent, as protocol 68's CL_Netchan_Decode does with the command it acknowledges. */
+static void Decode( msg_t *msg, int challenge, const char *command ) {
+	int i, index = 0; byte key = challenge ^ receivedSequence; const byte *string = (const byte *)command;
 	for ( i = CL_DECODE_START; i < receivedBytes; i++ ) {
 		if ( !string[index] ) index = 0;
 		key ^= ( string[index] > 127 || string[index] == '%' ? '.' : string[index] ) << ( i & 1 );
 		index++;
 		received[i] ^= key;
 	}
-	MSG_BeginReading( &msg ); MSG_ReadLong( &msg );
+	MSG_Init( msg, received, sizeof(received) ); msg->cursize = receivedBytes;
+	MSG_BeginReading( msg ); MSG_ReadLong( msg );
+}
+/** Read the gamestate last sent to a client that has sent two reliable commands, as protocol 68's CL_ParseGamestate does. */
+static void CheckGamestateDecodes( client_t *cl, int firstCommand, const char *first, const char *second ) {
+	msg_t msg; int i, cmd, strings = 0, ack = Acknowledges();
+	Check( ack == firstCommand || ack == firstCommand + 1, "the gamestate acknowledges a client command" );
+	Decode( &msg, cl->challenge, ack == firstCommand ? first : second );
 	while ( ( cmd = MSG_ReadByte( &msg ) ) == svc_serverCommand ) { MSG_ReadLong( &msg ); MSG_ReadString( &msg ); }
 	Check( cmd == svc_gamestate, "the client can read the gamestate" );
 	MSG_ReadLong( &msg );
@@ -636,9 +647,36 @@ static void QueuedEncoding( int fragmentsLeft ) {
 	CheckGamestateDecodes( cl, command, "nextdl 0", "donedl" );
 	printf( "the client can read a gamestate queued behind %d fragments\n", fragmentsLeft );
 }
-/** Final messages queued behind a fragment train are released with the client array. */
+/** The last message sent to a client that has sent no commands tells it that the server has shut down. */
+static void CheckDisconnect( int challenge ) {
+	msg_t msg; int disconnect = 0;
+	Check( Acknowledges() == 0, "no client commands" );
+	Decode( &msg, challenge, "\0" );	// the byte after an empty command is read too
+	while ( MSG_ReadByte( &msg ) == svc_serverCommand ) {
+		MSG_ReadLong( &msg ); disconnect |= !strcmp( MSG_ReadString( &msg ), "disconnect" );
+	}
+	Check( disconnect, "the client is told of the shutdown" );
+}
+/** Shutting down sends the rest of a message, and any queued ones, before the final messages. */
+static void ShutdownMidMessage( int fragmentsLeft, qboolean queued ) {
+	client_t *cl = Connect( 1, 11 ); int snapshot, challenge = cl->challenge;
+	InitialGamestate( cl ); Drain( cl );
+	Packet( cl, SERVER_ID, cl->netchan.outgoingSequence - 1, NULL, 0, qtrue );
+	SV_SendClientSnapshot( cl ); snapshot = cl->netchan.outgoingSequence - 1;
+	LongSnapshot( cl, fragmentsLeft );
+	if ( queued ) {
+		sv.serverId = sv.restartedServerId = SERVER_ID + 1; cl->state = CS_CONNECTED;	// SV_SpawnServer
+		Packet( cl, SERVER_ID, snapshot, NULL, 0, qtrue );
+		Check( cl->state == CS_PRIMED && Queued( cl ) == 1, "map change queues the gamestate" );
+	}
+	SV_Shutdown( "test" );
+	CheckDisconnect( challenge );
+	Check( !zoneBytes, "shutdown frees the queue" );
+	printf( "a client with %d fragments%s to come is told of a shutdown\n", fragmentsLeft, queued ? " and a queued gamestate" : "" );
+}
+/** Final messages queued behind a fragment train are sent, and nothing is left in the zone. */
 static void Shutdown( void ) {
-	client_t *cl = Connect( 1, 11 ); int gamestate;
+	client_t *cl = Connect( 1, 11 ); int gamestate, challenge = cl->challenge;
 	InitialGamestate( cl ); Drain( cl ); gamestate = cl->netchan.outgoingSequence - 1;
 	Packet( cl, SERVER_ID, gamestate, NULL, 0, qtrue );
 	Check( cl->state == CS_ACTIVE, "active" );
@@ -648,8 +686,9 @@ static void Shutdown( void ) {
 	Packet( cl, SERVER_ID, gamestate + 1, NULL, 0, qtrue );
 	Check( cl->state == CS_PRIMED && cl->netchan.unsentFragments, "map change resends the gamestate" );
 	SV_Shutdown( "test" );
-	Check( queueAllocs == 2 && !zoneBytes, "shutdown frees the final messages" );
-	puts( "shutdown releases queued final messages" );
+	CheckDisconnect( challenge );
+	Check( queueAllocs == 1 && !zoneBytes, "shutdown frees the final messages" );
+	puts( "shutdown sends and releases queued final messages" );
 }
 /** Shutting down with several downloads in progress, over more server runs than there are file
     handles, must close every download file and free every block window with the client array.
@@ -703,7 +742,11 @@ int main( int argc, char **argv ) {
 	case 19: ShortGamestateFlood(); break;
 	case 20: QueuedEncoding( 1 ); break;
 	case 21: QueuedEncoding( 3 ); break;
-	default: Check( 0, "usage: server-donedl-tests <0-21>" );
+	case 22: ShutdownMidMessage( 1, qfalse ); break;
+	case 23: ShutdownMidMessage( 3, qfalse ); break;
+	case 24: ShutdownMidMessage( 1, qtrue ); break;
+	case 25: ShutdownMidMessage( 3, qtrue ); break;
+	default: Check( 0, "usage: server-donedl-tests <0-25>" );
 	}
 	return 0;
 }

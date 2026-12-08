@@ -245,7 +245,7 @@ static void EmptyQueue( void ) {
 	Shutdown();
 	puts( "empty queues are re-pointed into the new client array" );
 }
-/** Honest map change: the resent gamestate is in flight when the server quits, so the final messages queue. */
+/** Honest map change: the resent gamestate is in flight when the server quits, so the first final message queues. */
 static void FinalMessage( void ) {
 	int a = Active( 1 ), b = Active( 2 );
 	MapChange( 16 );
@@ -253,7 +253,7 @@ static void FinalMessage( void ) {
 	Rejoin( a ); Rejoin( b );
 	queueAllocs = 0;
 	Shutdown();
-	Check( queueAllocs == 4, "both final messages queued for each client" );
+	Check( queueAllocs == 2, "the first final message queued for each client" );
 	puts( "final messages after a resize queue inside the new client array" );
 }
 /** Messages already queued survive the copy, keep their order and are freed once, by a send or a drop. */

@@ -73,6 +73,8 @@ void NET_Sleep( int msec ) { Check( sleepAllowed, "NET_Sleep" ); slept = msec; }
 qboolean NET_StringToAdr( const char *s, netadr_t *a ) { (void)s; (void)a; Check( 0, "NET_StringToAdr" ); return qfalse; }
 void QDECL NET_OutOfBandPrint( netsrc_t sock, netadr_t adr, const char *format, ... ) { (void)sock; (void)adr; (void)format; Check( 0, "NET_OutOfBandPrint" ); }
 void SV_ShutdownGameProgs( void ) { Check( 0, "SV_ShutdownGameProgs" ); }
+void Netchan_TransmitNextFragment( netchan_t *chan ) { (void)chan; Check( 0, "Netchan_TransmitNextFragment" ); }
+void Netchan_Transmit( netchan_t *chan, int length, const byte *data ) { (void)chan; (void)length; (void)data; Check( 0, "Netchan_Transmit" ); }
 void SV_RemoveOperatorCommands( void ) { Check( 0, "SV_RemoveOperatorCommands" ); }
 void CL_Disconnect( qboolean showMainMenu ) { (void)showMainMenu; Check( 0, "CL_Disconnect" ); }
 
