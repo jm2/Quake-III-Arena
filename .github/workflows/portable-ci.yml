@@ -138,10 +138,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install the PowerPC cross compilers and qemu-user
-        # This takes under a minute, but downloads from the Azure mirror stall.
-        # Retrying that mirror stalls again, and apt's default timeouts move on
-        # to the next one too slowly. So give up on a connection sooner, and
-        # after a failed try leave the Azure mirror out.
+        # This takes under a minute, but downloads from the runner's first
+        # mirror (Azure's or Amazon's) can stall. Retrying that mirror stalls
+        # again, and apt's default timeouts move on to the next one too slowly.
+        # So give up on a connection sooner, and after a failed try leave that
+        # mirror out.
         timeout-minutes: 10
         run: |
           packages="gcc-powerpc-linux-gnu g++-powerpc-linux-gnu libc6-dev-powerpc-cross qemu-user-static"
@@ -158,7 +159,7 @@ jobs:
               break
             fi
             echo "::warning::Package install try $try of 3 failed or timed out"
-            sudo sed -i '/azure\.archive/d' /etc/apt/apt-mirrors.txt || true
+            sudo sed -i '/priority:1\b/d' /etc/apt/apt-mirrors.txt || true
             sleep 5
           done
           test -n "$installed"
