@@ -138,6 +138,7 @@ void FakeConsoleWindowWrite( const char *s, int n ) {
 	size_t	length = strlen( windowText );
 
 	Check( windowOpen, "output only reaches an open window" );
+	Check( currentPort == &consolePort, "the console scrolls in its own port" );
 	if ( length + n < sizeof( windowText ) ) {
 		memcpy( windowText + length, s, n );
 		windowText[length + n] = '\0';
@@ -153,6 +154,7 @@ const char *FakeConsoleWindowReadLine( void ) {
 		return "";
 	}
 	Event( "read" );
+	Check( currentPort == &consolePort, "the console scrolls in its own port as it is typed in" );
 	for ( i = 0 ; i < (int)sizeof( line ) - 1 && typed && *typed ; ) {
 		line[i++] = *typed;
 		if ( *typed++ == '\n' ) {
