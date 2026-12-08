@@ -231,6 +231,7 @@ typedef struct {
 	int				hashSize;					// hash table size (power of 2)
 	fileInPack_t*	*hashTable;					// hash table
 	fileInPack_t*	buildBuffer;				// buffer with the filenames etc.
+	int				indexBytes;					// zone memory taken by all of this
 } pack_t;
 
 typedef struct {
@@ -259,6 +260,7 @@ static	int			fs_readCount;			// total bytes read
 static	int			fs_loadCount;			// total files read
 static	int			fs_loadStack;			// total files in memory
 static	int			fs_packFiles;			// total number of files in packs
+static	int			fs_packIndexBytes;		// indexBytes of the packs that are not id's
 
 static int fs_fakeChkSum;
 static int fs_checksumFeed;
@@ -2231,6 +2233,7 @@ static pack_t *FS_LoadZipFile( char *zipfile, const char *basename )
 	int				*fs_headerLongs = NULL;
 	char			*namePtr;
 	int				nameBytes;
+	int				indexBytes, packBytes;
 
 	fs_numHeaderLongs = 0;
 
@@ -2264,9 +2267,15 @@ static pack_t *FS_LoadZipFile( char *zipfile, const char *basename )
 	if (gi.number_entry > (unsigned long)((INT_MAX - len) / sizeof(fileInPack_t)))
 		goto invalid;
 
-	buildBuffer = Z_Malloc( (gi.number_entry * sizeof( fileInPack_t )) + len );
+	// a pk3 whose file list does not fit the zone is left out, not fatal
+	indexBytes = (gi.number_entry * sizeof( fileInPack_t )) + len;
+	buildBuffer = Z_TryTagMalloc( indexBytes, TAG_GENERAL );
+	fs_headerLongs = Z_TryTagMalloc( gi.number_entry * sizeof(int), TAG_GENERAL );
+	if (!buildBuffer || !fs_headerLongs) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: not using %s: no room for its file list\n", zipfile );
+		goto invalid;
+	}
 	namePtr = ((char *) buildBuffer) + gi.number_entry * sizeof( fileInPack_t );
-	fs_headerLongs = Z_Malloc( gi.number_entry * sizeof(int) );
 
 	// get the hash table size from the number of files in the zip
 	// because lots of custom pk3 files have less than 32 or 64 files
@@ -2276,7 +2285,14 @@ static pack_t *FS_LoadZipFile( char *zipfile, const char *basename )
 		}
 	}
 
-	pack = Z_Malloc( sizeof( pack_t ) + i * sizeof(fileInPack_t *) );
+	packBytes = sizeof( pack_t ) + i * sizeof(fileInPack_t *);
+	pack = Z_TryTagMalloc( packBytes, TAG_GENERAL );
+	if (!pack) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: not using %s: no room for its file list\n", zipfile );
+		goto invalid;
+	}
+	Com_Memset( pack, 0, packBytes );
+	pack->indexBytes = indexBytes + packBytes;
 	pack->hashSize = i;
 	pack->hashTable = (fileInPack_t **) (((char *) pack) + sizeof( pack_t ));
 	for(i = 0; i < pack->hashSize; i++) {
@@ -3024,6 +3040,42 @@ static int QDECL paksort( const void *a, const void *b ) {
 
 /*
 ================
+FS_PackIndexFits
+
+The file lists of all pk3s are kept in the zone, which is fatal to fill, and the
+same pk3s are loaded at every launch.  So downloads must not be able to fill it.
+id's paks always fit, or the others, which may sort first, could keep them out.
+================
+*/
+#define	MAX_PACK_INDEX_BYTES	( 8 * 1024 * 1024 )	// half of the smallest zone
+
+static qboolean FS_PackIndexFits( const pack_t *pak ) {
+	char	name[MAX_OSPATH * 2];
+
+	Com_sprintf( name, sizeof( name ), "%s/%s", pak->pakGamename, pak->pakBasename );
+	if ( FS_idPak( name, BASEGAME ) || FS_idPak( name, "missionpack" ) ) {
+		return qtrue;
+	}
+	if ( pak->indexBytes > MAX_PACK_INDEX_BYTES - fs_packIndexBytes ) {
+		return qfalse;
+	}
+	fs_packIndexBytes += pak->indexBytes;
+	return qtrue;
+}
+
+/*
+================
+FS_FreePack
+================
+*/
+static void FS_FreePack( pack_t *pak ) {
+	unzClose( pak->handle );
+	Z_Free( pak->buildBuffer );
+	Z_Free( pak );
+}
+
+/*
+================
 FS_AddGameDirectory
 
 Sets fs_gamedir, adds the directory to the head of the path,
@@ -3082,7 +3134,7 @@ static void FS_AddGameDirectory( const char *path, const char *dir ) {
 		sorted[i] = pakfiles[i];
 	}
 
-	qsort( sorted, numfiles, 4, paksort );
+	qsort( sorted, numfiles, sizeof( sorted[0] ), paksort );
 
 	for ( i = 0 ; i < numfiles ; i++ ) {
 		pakfile = FS_BuildOSPath( path, dir, sorted[i] );
@@ -3091,6 +3143,13 @@ static void FS_AddGameDirectory( const char *path, const char *dir ) {
 		}
 		// store the game name for downloading
 		strcpy(pak->pakGamename, dir);
+
+		if ( !FS_PackIndexFits( pak ) ) {
+			Com_Printf( S_COLOR_YELLOW "WARNING: not using %s: too many files in pk3s\n", pak->pakFilename );
+			fs_packFiles -= pak->numfiles;
+			FS_FreePack( pak );
+			continue;
+		}
 
 		search = Z_Malloc (sizeof(searchpath_t));
 		search->pack = pak;
@@ -3277,9 +3336,7 @@ void FS_Shutdown( qboolean closemfp ) {
 		next = p->next;
 
 		if ( p->pack ) {
-			unzClose(p->pack->handle);
-			Z_Free( p->pack->buildBuffer );
-			Z_Free( p->pack );
+			FS_FreePack( p->pack );
 		}
 		if ( p->dir ) {
 			Z_Free( p->dir );
@@ -3289,6 +3346,7 @@ void FS_Shutdown( qboolean closemfp ) {
 
 	// any FS_ calls will now be an error until reinitialized
 	fs_searchpaths = NULL;
+	fs_packIndexBytes = 0;
 
 	Cmd_RemoveCommand( "path" );
 	Cmd_RemoveCommand( "dir" );

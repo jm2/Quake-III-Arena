@@ -330,6 +330,29 @@ int cl_connectedToPureServer;
 
 /*
 ==================
+CL_IgnoreSystemInfoCvar
+
+A cvar that could not be created, or its value copied, would be a fatal error.
+Cvars servers create share MAX_CVARS (1024) with the game's, and last until it
+quits; every name and value is in the 512 KB small zone.  Real servers create a
+few, and a module cannot read a value of MAX_CVAR_VALUE_STRING or more.
+==================
+*/
+#define	MAX_SERVER_CVARS	64
+
+static qboolean CL_IgnoreSystemInfoCvar( const char *key, const char *value, int cvar_flags ) {
+	if ( cvar_flags == CVAR_NONEXISTENT ) {
+		if ( strlen( key ) >= MAX_CVAR_VALUE_STRING || Cvar_CountFlags( CVAR_SERVER_CREATED ) >= MAX_SERVER_CVARS ) {
+			return qtrue;
+		}
+	} else if ( cvar_flags & CVAR_SYSTEMINFO ) {
+		return qfalse;	// the engine's own, which include the pak lists
+	}
+	return strlen( value ) >= MAX_CVAR_VALUE_STRING;
+}
+
+/*
+==================
 CL_SystemInfoChanged
 
 The systeminfo configstring has been changed, so parse
@@ -343,6 +366,7 @@ void CL_SystemInfoChanged( void ) {
 	char			key[BIG_INFO_KEY];
 	char			value[BIG_INFO_VALUE];
 	qboolean		gameSet;
+	int				ignored;
 
 	systemInfo = cl.gameState.stringData + cl.gameState.stringOffsets[ CS_SYSTEMINFO ];
 	// NOTE TTimo:
@@ -380,6 +404,7 @@ void CL_SystemInfoChanged( void ) {
 	}
 
 	gameSet = qfalse;
+	ignored = 0;
 	// scan through all the variables in the systeminfo and locally set cvars to match
 	s = systemInfo;
 	while ( s ) {
@@ -417,7 +442,12 @@ void CL_SystemInfoChanged( void ) {
 		// A cvar it creates before that keeps its value when it is
 		// registered, as in ioquake3, so the modules still bound what they
 		// read.
-		if ( ( cvar_flags = Cvar_Flags( key ) ) == CVAR_NONEXISTENT ) {
+		cvar_flags = Cvar_Flags( key );
+		if ( CL_IgnoreSystemInfoCvar( key, value, cvar_flags ) ) {
+			ignored++;
+			continue;
+		}
+		if ( cvar_flags == CVAR_NONEXISTENT ) {
 			Cvar_Get( key, value, CVAR_SERVER_CREATED | CVAR_ROM );
 		} else {
 			// If this cvar may not be modified by a server discard the value.
@@ -433,6 +463,9 @@ void CL_SystemInfoChanged( void ) {
 
 			Cvar_SetSafe( key, value );
 		}
+	}
+	if ( ignored ) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: ignored %i cvars from the server: too many, or too long\n", ignored );
 	}
 	// if game folder should not be set and it is set at the client side
 	if ( !gameSet && *Cvar_VariableString("fs_game") ) {

@@ -529,6 +529,9 @@ void	Cvar_VariableStringBuffer( const char *var_name, char *buffer, int bufsize 
 int	Cvar_Flags( const char *var_name );
 // returns CVAR_NONEXISTENT if cvar doesn't exist or the flags of that particular CVAR.
 
+int	Cvar_CountFlags( int flags );
+// returns the number of cvars with any of the flags
+
 void	Cvar_CommandCompletion( void(*callback)(const char *s) );
 // callback with each valid string
 

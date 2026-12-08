@@ -59,6 +59,7 @@ float Cvar_VariableValue( const char *name ) { (void)name; return 0; }
 char *Cvar_VariableString( const char *name ) { (void)name; return ""; }
 /* PR #407's CL_SystemInfoChanged also asks for these; every key is a plain one. */
 int Cvar_Flags( const char *name ) { (void)name; return 0; }
+int Cvar_CountFlags( int flags ) { (void)flags; return 0; }
 void Cvar_SetSafe( const char *name, const char *value ) { (void)name; (void)value; }
 cvar_t *Cvar_Get( const char *name, const char *value, int flags ) {
 	(void)name; (void)value; (void)flags;
