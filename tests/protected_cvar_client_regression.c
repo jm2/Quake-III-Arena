@@ -6,6 +6,8 @@
 #include "../code/client/cl_cgame.c"
 #include "protected_cvar_harness.h"
 
+#define MAX_SERVER_CVARS 64	/* cl_parse.c */
+
 clientActive_t cl;
 clientConnection_t clc;
 clientStatic_t cls;
@@ -336,6 +338,81 @@ static void TestSystemInfo( void ) {
 	CheckPaths( "a server moved a systeminfo protected path" );
 }
 
+/** How many cvars servers have created that nothing has registered since. */
+static int ServerCreated( void ) {
+	return Cvar_CountFlags( CVAR_SERVER_CREATED );
+}
+/** A systeminfo pair whose value is length chars long. */
+static char *LongPair( const char *key, int length ) {
+	static char pair[BIG_INFO_STRING];
+	int used;
+
+	Com_sprintf( pair, sizeof( pair ), "\\%s\\", key );
+	used = strlen( pair );
+	Check( used + length < BIG_INFO_STRING, "a pair that fits systeminfo" );
+	memset( pair + used, 'v', length );
+	pair[used + length] = 0;
+	return pair;
+}
+/** A server cannot use up the client's cvars (MAX_CVARS) or the small zone
+ * their names and values are copied into, either of which quits the game. */
+static void TestSystemInfoFlood( void ) {
+	static char info[BIG_INFO_STRING];
+	int pass, i, before, handle;
+
+	module = "systeminfo flood";
+	native = 0;
+	// as many cvars as a systeminfo can name, under different names each time
+	for ( pass = 0; pass < 4; pass++ ) {
+		info[0] = 0;
+		for ( i = 0; strlen( info ) < sizeof( info ) - 16; i++ ) {
+			Q_strcat( info, sizeof( info ), va( "\\%c%x\\1", 'p' + pass, i ) );
+		}
+		Check( i > 1000, "the flood names more cvars than there is room for" );
+		Check( !SystemInfo( info, qfalse ) && ServerCreated() == MAX_SERVER_CVARS, "a server created too many cvars" );
+		Check( strstr( printed, "cvars from the server" ) && strlen( printed ) < 200, "one warning for all of them" );
+	}
+	// the ones it did create are still its own, and so are the engine's systeminfo cvars
+	SystemInfo( "\\p0\\2\\sv_cheats\\0", qfalse );
+	Check( Is( "p0", "2" ) && Is( "sv_cheats", "0" ) && !printed[0], "a server sets a cvar it created" );
+	// once a module registers one, there is room for another
+	Check( LoadModule( "cgame", CL_CgameSystemCalls, 0 ), "cgame" );
+	handle = Register( CG_CVAR_REGISTER, "p1", "0", 0 );
+	Check( VMCvar( handle )->integer == 1, "the cgame takes over a server's cvar" );
+	module = "systeminfo flood";
+	SystemInfo( "\\another\\3\\onemore\\4", qfalse );
+	Check( Is( "another", "3" ) && !Value( "onemore" ) && ServerCreated() == MAX_SERVER_CVARS,
+		"there is room for one more cvar" );
+
+	// a value too long for a module to read goes only to the engine's systeminfo cvars
+	Cmd_ExecuteString( "set mymod_text short" );
+	SystemInfo( LongPair( "mymod_text", MAX_CVAR_VALUE_STRING - 1 ), qfalse );
+	Check( strlen( Value( "mymod_text" ) ) == MAX_CVAR_VALUE_STRING - 1 && !printed[0], "a module can read this value" );
+	SystemInfo( "\\mymod_text\\short\\p0\\short", qfalse );
+	SystemInfo( LongPair( "mymod_text", MAX_CVAR_VALUE_STRING ), qfalse );
+	Check( Is( "mymod_text", "short" ) && strstr( printed, "cvars from the server" ), "a server gave the player's cvar a long value" );
+	SystemInfo( LongPair( "p0", 8000 ), qfalse );
+	Check( Is( "p0", "short" ), "a server gave its own cvar a long value" );
+	Cvar_Get( "sv_pakNames", "", CVAR_SYSTEMINFO | CVAR_ROM );	/* SV_Init */
+	SystemInfo( LongPair( "sv_pakNames", 8000 ), qfalse );
+	Check( strlen( Value( "sv_pakNames" ) ) == 8000 && !printed[0], "a long pak list is taken" );
+
+	// nor is a cvar created with a long name or value
+	for ( i = 2; i < 10; i++ ) {	// make room
+		Cvar_Get( va( "p%x", i ), "", 0 );
+	}
+	before = ServerCreated();
+	Check( before < MAX_SERVER_CVARS, "there is room again" );
+	SystemInfo( LongPair( "newlong", MAX_CVAR_VALUE_STRING ), qfalse );
+	Check( !Value( "newlong" ) && ServerCreated() == before, "a server created a cvar with a long value" );
+	memset( info, 'n', MAX_CVAR_VALUE_STRING );
+	strcpy( info + MAX_CVAR_VALUE_STRING, "\\1" );
+	SystemInfo( va( "\\%s", info ), qfalse );
+	Check( ServerCreated() == before, "a server created a cvar with a long name" );
+	SystemInfo( LongPair( "newshort", MAX_CVAR_VALUE_STRING - 1 ), qfalse );
+	Check( Value( "newshort" ) && ServerCreated() == before + 1, "a server creates a cvar" );
+}
+
 /** A client of the server in this process shares its cvars: a gamestate left
  * over from the last map must not put the server's sv_serverid back, or
  * SV_Frame publishes it and the client is resent the gamestate for ever. */
@@ -377,6 +454,7 @@ int main( void ) {
 	}
 	TestSystemInfo();
 	TestLocalServerGamestate();
+	TestSystemInfoFlood();
 	munmap( vm.dataBase, IMAGE_SIZE );
 	puts( "cgame, UI and systeminfo keep the filesystem paths and engine commands (issue #39)" );
 	return 0;
