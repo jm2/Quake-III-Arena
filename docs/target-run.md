@@ -278,8 +278,8 @@ past #268. It renders through the host's GPU, on macOS or Linux (EGL with
 Every stage above has passed there on retail data: bots on three maps,
 `vid_restart`, DrawSprocket and a window, InputSprocket, cinematics and menus,
 Sound Manager including `snd_restart`, and Open Transport against ioquake3 servers
-on protocols 71 and 68. So have real faults, the fatal alert, and a hard stop of a
-frozen game with `q3boot.log` intact.
+on protocols 71 and 68. So have Team Arena, a dedicated server, real faults, the
+fatal alert, and a hard stop of a frozen game with `q3boot.log` intact.
 
 Put the game on a second disk rather than the boot disk, which is HFS+ in a
 wrapper. An HFS volume can be filled, and its logs read back, with `hfsutils`.
@@ -289,6 +289,7 @@ wrapper. An HFS volume can be filled, and its logs read back, with `hfsutils`.
 | Green cinematics, or everything green with `r_texturebits 32` | [ClassicMac #40](https://github.com/amcchord/ClassicMac/issues/40), fixed in ClassicMac 4.9.0. The retail demo does the same |
 | `r_fullscreen 0` starts fullscreen | The first accelerated `aglChoosePixelFormat` of a launch fails, and the fallback sets `r_fullscreen 1` and 16 bits, which reach `q3config.cfg`. Set `r_fullscreen 0` and `vid_restart` for a window. Not known whether a real card does this |
 | `r_colorbits 32` ends up 16-bit | The same failure and fallback |
+| Textures turn black after several maps | The emulated card loses track of textures once a boot has used more than 1,024. Restart the emulated Mac |
 
 It says nothing about a real card's quirks, Rage Pro paths or real speed, and a
 hard stop cannot lose what a real drive had cached, so the log still needs that

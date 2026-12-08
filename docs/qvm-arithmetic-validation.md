@@ -47,4 +47,4 @@ to INT_MIN/INT_MAX, and converts NaN to INT_MIN. `divw` leaves `x / 0` and
 `INT_MIN / -1` undefined (x86 `idiv` faults), so they are defined as 0 and
 INT_MIN, and `INT_MIN % -1` as 0. The runtime regression asserts these values,
 including `1 << client` for every client below MAX_CLIENTS. A retail 1.32
-cgame scoreboard with clients 32 or higher on Mac OS 9 remains untested.
+cgame's scoreboard has drawn clients 30 to 36 on Mac OS 9, under ClassicMac (#248).
