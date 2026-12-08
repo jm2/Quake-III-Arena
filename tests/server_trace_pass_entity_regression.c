@@ -125,6 +125,35 @@ static void Reject( int operation, int num ) {
 	}
 	expectError = 0; gameVM.interpretFaulted = qfalse; gameVM.currentlyInterpreting = qtrue;
 }
+/** A map_restart keeps the old game's entities linked while the new game registers fewer. */
+static void CheckMapRestart( void ) {
+	vec3_t mins = {-512, -512, -64}, maxs = {512, 512, 64};
+	int list[MAX_GENTITIES];
+	trace_t trace;
+	int i, count, seen;
+
+	// the new game has spawned entities 0 to 2 so far: the rest are the old game's
+	memset( image, 0, sizeof(image) );
+	SV_LocateGameData( (sharedEntity_t *)image, 3, ENTITY_STRIDE, NULL, sizeof(playerState_t) );
+	Spawn( 0, 20, 0, ENTITYNUM_NONE, CONTENTS_BODY );
+	Spawn( 1, 40, 0, ENTITYNUM_NONE, CONTENTS_SOLID );
+	Spawn( 2, 50, 0, ENTITYNUM_NONE, CONTENTS_SOLID );
+	count = SV_AreaEntities( mins, maxs, list, MAX_GENTITIES );
+	for ( i = 0, seen = 0; i < count; i++ ) seen |= 1 << list[i];
+	Check( count == 3 && seen == 7, "entities listed after a map_restart" );
+	trace = Trace( 0, 100, 0, CONTENTS_SOLID );
+	Check( trace.entityNum == 1 && clipped == ( 1 << 1 | 1 << 2 ), "trace after a map_restart" );
+	Check( SV_PointContents( vec3_origin, ENTITYNUM_NONE ) == CONTENTS_FOG, "point contents after a map_restart" );
+
+	// spawning into an old slot moves it from the old game's place in the lists
+	SV_LocateGameData( (sharedEntity_t *)image, ENTITY_COUNT, ENTITY_STRIDE, NULL, sizeof(playerState_t) );
+	Spawn( 3, -300, -300, ENTITYNUM_NONE, CONTENTS_SOLID );
+	Spawn( 4, 300, 300, ENTITYNUM_NONE, CONTENTS_SOLID );
+	count = SV_AreaEntities( mins, maxs, list, MAX_GENTITIES );
+	for ( i = 0, seen = 0; i < count; i++ ) seen |= 1 << list[i];
+	Check( count == ENTITY_COUNT && seen == 0x1f, "entities listed after refilling the slots" );
+	Check( !gameVM.interpretFaulted, "map_restart faulted the game VM" );
+}
 /** Cover botlib's passent -1, other unregistered indices, valid pass entities, and strict lookups. */
 int main( void ) {
 	int sentinels[] = {-1, -2, INT_MIN, ENTITY_COUNT, ENTITYNUM_WORLD, MAX_GENTITIES, INT_MAX};
@@ -179,6 +208,7 @@ int main( void ) {
 		Reject( 0, sentinels[i] ); Reject( 1, sentinels[i] ); Reject( 2, sentinels[i] );
 	}
 	Reject( 0, ENTITYNUM_NONE );
+	CheckMapRestart();
 	puts( "Server trace pass-entity sentinel regressions passed (issue #270)" );
 	return 0;
 }
