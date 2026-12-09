@@ -7,10 +7,19 @@ set -euo pipefail
 export TMPDIR="${TMPDIR:-/var/tmp}"
 Q3_TEST_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-if ! "${CC:-cc}" -dM -E - < /dev/null | grep -q '__BIG_ENDIAN__' ||
-   ! "${CC:-cc}" -maltivec -dM -E - < /dev/null 2>/dev/null | grep -q '__ALTIVEC__'; then
+# The macros are read whole before they are matched: piped into grep -q, the
+# compiler could die of SIGPIPE when grep stopped early, and pipefail turned
+# that into a skip (it skipped in the ppc32 job on #593).
+macros="$("${CC:-cc}" -dM -E - < /dev/null)"
+if [[ "$macros" != *"#define __BIG_ENDIAN__ "* || "$macros" != *"#define __powerpc__ "* ]]; then
     echo "SKIP: the AltiVec loops need a big-endian PowerPC compiler"
     exit 0
+fi
+# A big-endian PowerPC compiler must run them, so the ppc32 job can't skip them unseen.
+macros="$("${CC:-cc}" -maltivec -dM -E - < /dev/null)" || true
+if [[ "$macros" != *"#define __ALTIVEC__ "* ]]; then
+    echo "FAIL: ${CC:-cc} is a big-endian PowerPC compiler, but -maltivec does not define __ALTIVEC__"
+    exit 1
 fi
 
 Q3_TEST_BINARY="$(mktemp "${TMPDIR:-/var/tmp}/q3-altivec.XXXXXX")"
