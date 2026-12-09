@@ -268,6 +268,8 @@ cmake_compile_flags() {
     local re_clear='^[[:space:]]*set\(CMAKE_(C|CXX)_FLAGS_[A-Z]+ ""\)[[:space:]]*$'
     # Q3_BRINGUP swaps the -O flag: the checks use the default build's
     local re_bringup='^[[:space:]]*string\(REPLACE " -O2 " " -O0 " CMAKE_C_FLAGS "\$\{CMAKE_C_FLAGS\}"\)[[:space:]]*$'
+    # a few files' own flags: the checks use what the rest are built with
+    local re_source='^[[:space:]]*set_property\(SOURCE [^"]* APPEND PROPERTY COMPILE_OPTIONS [^"$<>]*\)[[:space:]]*$'
     for file in "$Q3_TEST_ROOT/CMakeLists.txt" "$Q3_TEST_ROOT/cmake/Retro68.toolchain.cmake"; do
         while IFS= read -r line || [ -n "$line" ]; do
             code="${line%%#*}"
@@ -284,7 +286,7 @@ cmake_compile_flags() {
             elif [[ $code =~ $re_options ]]; then
                 languages="C CXX"
                 flags="${BASH_REMATCH[1]}"
-            elif [[ $code =~ $re_clear ]] || [[ $code =~ $re_bringup ]]; then
+            elif [[ $code =~ $re_clear ]] || [[ $code =~ $re_bringup ]] || [[ $code =~ $re_source ]]; then
                 continue
             else
                 echo "  ${file#$Q3_TEST_ROOT/} sets compile flags in a form this test does not parse: $line" >&2
