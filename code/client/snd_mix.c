@@ -23,7 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "snd_local.h"
 
-static portable_samplepair_t paintbuffer[PAINTBUFFER_SIZE] __attribute__((aligned(16)));
+static portable_samplepair_t paintbuffer[PAINTBUFFER_SIZE] ALTIVEC_ALIGNED;
 static int snd_vol;
 
 // bk001119 - these not static, required by unix/snd_mixa.s

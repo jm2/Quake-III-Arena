@@ -52,22 +52,57 @@ static ID_INLINE void VecLoadXyz( const vec4_t *in, vecFloat_t *x, vecFloat_t *y
 
 /*
 =================
-VecColors
+VecInterleave
 
-Four opaque colors, from their red, green and blue. opaque is anything from
-255 up.
+Four colors, from their four reds, then greens, blues and alphas
 =================
 */
-static ID_INLINE vecUInt_t VecColors( vecFloat_t red, vecFloat_t green, vecFloat_t blue, vecInt_t opaque ) {
-	vecByte_t			bytes;
-
-	// the four reds, then the greens, blues and alphas
-	bytes = vec_packsu( vec_packsu( vec_cts( red, 0 ), vec_cts( green, 0 ) ),
-		vec_packsu( vec_cts( blue, 0 ), opaque ) );
+static ID_INLINE vecUInt_t VecInterleave( vecByte_t bytes ) {
 	// a red and a blue in turn, then a green and an alpha
 	bytes = vec_mergeh( bytes, vec_sld( bytes, bytes, 8 ) );
 	// a red, green, blue and alpha in turn
 	return (vecUInt_t)vec_mergeh( bytes, vec_sld( bytes, bytes, 8 ) );
+}
+
+/*
+=================
+VecFtol
+
+R_Ftol, for a byte from 0 to 255: it gives 0 for what it can't convert, from
+tooBig (2^31) up and for NaN. vec_cts gives 0 only for NaN, and -2^31 from -2^31
+down, which leaves 0 in such a byte too.
+=================
+*/
+static ID_INLINE vecInt_t VecFtol( vecFloat_t value, vecFloat_t tooBig ) {
+	return vec_cts( value, 0 ) & ( value < tooBig );
+}
+
+/*
+=================
+VecColors
+
+Four opaque colors, from their red, green and blue, clamped to 255 as
+RB_CalcDiffuseColor clamps them. opaque is anything from 255 up.
+=================
+*/
+static ID_INLINE vecUInt_t VecColors( vecFloat_t red, vecFloat_t green, vecFloat_t blue, vecInt_t opaque,
+									 vecFloat_t tooBig ) {
+	return VecInterleave( vec_packsu( vec_packsu( VecFtol( red, tooBig ), VecFtol( green, tooBig ) ),
+		vec_packsu( VecFtol( blue, tooBig ), opaque ) ) );
+}
+
+/*
+=================
+VecWrappedColors
+
+Four colors as ProjectDlightTexture writes them, which keeps only the low byte
+of each: a lit mover's light can pass 255. opaque is 255. Its caller makes sure
+that R_Ftol could convert each.
+=================
+*/
+static ID_INLINE vecUInt_t VecWrappedColors( vecFloat_t red, vecFloat_t green, vecFloat_t blue, vecInt_t opaque ) {
+	return VecInterleave( (vecByte_t)vec_pack( vec_pack( vec_cts( red, 0 ), vec_cts( green, 0 ) ),
+		vec_pack( vec_cts( blue, 0 ), opaque ) ) );
 }
 
 /*
@@ -122,23 +157,34 @@ void RB_DiffuseColors_AltiVec( byte *colors, const vec4_t *normals, int numVerte
 	const vecFloat_t	directedRed = VEC_SPLAT( ent->directedLight[0] );
 	const vecFloat_t	directedGreen = VEC_SPLAT( ent->directedLight[1] );
 	const vecFloat_t	directedBlue = VEC_SPLAT( ent->directedLight[2] );
+	const unsigned int	ambientLightInt = ent->ambientLightInt;
+	const vecUInt_t		ambientLightInts = VEC_SPLAT( ambientLightInt );
 	vecInt_t			opaque = VEC_SPLAT( 1 );
+	vecUInt_t			highBit = VEC_SPLAT( 0x80000000u );
+	vecFloat_t			tooBig;
 	vecUInt_t			*out = (vecUInt_t *)colors;
 	int					i;
 
 	VEC_KEEP( opaque );
 	opaque = opaque << 8;
+	// 2^31, from a constant GCC builds in registers (a shift by 31 it loads)
+	VEC_KEEP( highBit );
+	tooBig = vec_ctf( highBit, 0 );
 
 	for ( i = 0 ; i < numVertexes ; i += 4 ) {
 		vecFloat_t		x, y, z, incoming;
+		vecUInt_t		lit, dark;
 
 		VecLoadXyz( normals + i, &x, &y, &z );
 		// in the order GCC fuses the C loop's, so that the colors match
 		incoming = vec_madd( z, dirZ, vec_madd( x, dirX, y * dirY ) );
-		incoming = vec_max( incoming, zero );
-		*out++ = VecColors( vec_madd( incoming, directedRed, ambientRed ),
+		lit = VecColors( vec_madd( incoming, directedRed, ambientRed ),
 			vec_madd( incoming, directedGreen, ambientGreen ),
-			vec_madd( incoming, directedBlue, ambientBlue ), opaque );
+			vec_madd( incoming, directedBlue, ambientBlue ), opaque, tooBig );
+		// where the light doesn't reach, ambientLightInt as it is, as in C: an
+		// entity whose lighting was never set up, like tr.worldEntity, has 0 there
+		dark = (vecUInt_t)( incoming <= zero );
+		*out++ = ( lit & ~dark ) | ( ambientLightInts & dark );
 	}
 }
 
@@ -191,7 +237,7 @@ void RB_DlightVertexes_AltiVec( const vec4_t *xyz, int numVertexes, const vec3_t
 		// full strength within half the radius, and none past all of it
 		modulate = ( radii - vec_abs( height ) ) * scale;
 		modulate = vec_min( vec_max( modulate + modulate, zero ), one );
-		*outColors++ = VecColors( modulate * red, modulate * green, modulate * blue, bit << 8 );
+		*outColors++ = VecWrappedColors( modulate * red, modulate * green, modulate * blue, ( bit << 8 ) - bit );
 	}
 }
 

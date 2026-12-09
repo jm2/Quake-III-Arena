@@ -33,15 +33,65 @@ CLEAN = """
   dc:\t7c 00 50 ce \tlvx     v0,0,r10
 """
 
+# the address reaches the load when the branch is taken (CodeRabbit on #593)
+BRANCH = """
+00000000 <.f>:
+   0:\t81 02 00 00 \tlwz     r8,0(r2)
+   4:\t41 82 00 08 \tbeq     c <.f+0xc>
+   8:\t39 00 00 20 \tli      r8,32
+   c:\t7c 80 40 ce \tlvx     v4,0,r8
+  10:\t4e 80 00 20 \tblr
+"""
+# the same, with the clean path reaching the load first
+JOIN = """
+00000000 <.f>:
+   0:\t39 00 00 20 \tli      r8,32
+   4:\t41 82 00 08 \tbeq     c <.f+0xc>
+   8:\t81 02 00 00 \tlwz     r8,0(r2)
+   c:\t7c 80 40 ce \tlvx     v4,0,r8
+  10:\t4e 80 00 20 \tblr
+"""
+# kept on the stack, then rounded
+SPILL = """
+00000000 <.g>:
+   0:\t81 22 00 04 \tlwz     r9,4(r2)
+   4:\t91 21 00 18 \tstw     r9,24(r1)
+   8:\t39 20 00 00 \tli      r9,0
+   c:\t81 41 00 18 \tlwz     r10,24(r1)
+  10:\t55 4a 00 36 \trlwinm  r10,r10,0,0,27
+  14:\t7c 00 50 ce \tlvx     v0,0,r10
+  18:\t4e 80 00 20 \tblr
+"""
+# a loop back to a load whose register was written on every way there
+LOOP = """
+00000000 <.h>:
+   0:\t81 22 00 00 \tlwz     r9,0(r2)
+   4:\tc0 29 00 00 \tlfs     f1,0(r9)
+   8:\t39 20 00 10 \tli      r9,16
+   c:\t7c 03 48 ce \tlvx     v0,r3,r9
+  10:\t42 00 ff fc \tbdnz    c <.h+0xc>
+  14:\t4e 80 00 20 \tblr
+"""
+
+
+def offsets(listing):
+    return [(f, o) for f, o, _ in altivec_constants.toc_vector_accesses(listing)]
+
 
 class AltiVecConstants(unittest.TestCase):
     def test_a_constant_from_the_pool_is_found(self):
-        found = altivec_constants.toc_vector_accesses(POOL)
-        self.assertEqual([(f, o) for f, o, _ in found],
-                         [(".RB_DiffuseColors_AltiVec", "280"), (".RB_DiffuseColors_AltiVec", "2e4")])
+        self.assertEqual(offsets(POOL), [(".RB_DiffuseColors_AltiVec", "ec"), (".RB_DiffuseColors_AltiVec", "150")])
 
     def test_registers_written_again_are_not(self):
-        self.assertEqual(altivec_constants.toc_vector_accesses(CLEAN), [])
+        self.assertEqual(offsets(CLEAN), [])
+        self.assertEqual(offsets(LOOP), [])
+
+    def test_an_address_around_a_branch_is_found(self):
+        self.assertEqual(offsets(BRANCH), [(".f", "c")])
+        self.assertEqual(offsets(JOIN), [(".f", "c")])
+
+    def test_an_address_through_the_stack_is_found(self):
+        self.assertEqual(offsets(SPILL), [(".g", "14")])
 
     def run_script(self, listing, objects):
         with tempfile.TemporaryDirectory() as work:
@@ -61,7 +111,7 @@ class AltiVecConstants(unittest.TestCase):
     def test_the_build_fails_on_one(self):
         result = self.run_script(POOL, ["renderer/tr_altivec.c.obj"])
         self.assertEqual(result.returncode, 1)
-        self.assertIn("tr_altivec.c.obj: .RB_DiffuseColors_AltiVec+0x280: lvx v4,0,r9", result.stderr)
+        self.assertIn("tr_altivec.c.obj: .RB_DiffuseColors_AltiVec+0xec: lvx v4,0,r9", result.stderr)
 
     def test_the_build_passes_clean_objects(self):
         # with CMake's dependency files beside them, which objdump can't read

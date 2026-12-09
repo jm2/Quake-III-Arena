@@ -236,8 +236,9 @@ and a game recovers. Send it along with its numbers, as the cause is not known.
 - `aglDescribe` output from the console, if it gets that far.
 - The heartbeat frame rate at each stage.
 - From a Mac that runs it well, what `/timedemo 1` and then `/demo four` print at
-  the console, before any game. On a G4, also run `/demo four` after `/com_altivec 0`,
-  which leaves AltiVec out; `/com_altivec 1` puts it back.
+  the console, before any game. On a G4, enter `/com_altivec 1` first, since the
+  setting is saved, then run `/demo four` again after `/com_altivec 0`, which leaves
+  AltiVec out. `/com_altivec 1` puts it back.
 
 ## Crashes
 

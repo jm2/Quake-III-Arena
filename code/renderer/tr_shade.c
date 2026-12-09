@@ -410,10 +410,9 @@ static void ProjectDlightTexture( void ) {
 	vec3_t	origin;
 	float	*texCoords;
 	byte	*colors;
-	// aligned for AltiVec
-	static byte		clipBits[SHADER_MAX_VERTEXES] __attribute__((aligned(16)));
-	static float	texCoordsArray[SHADER_MAX_VERTEXES][2] __attribute__((aligned(16)));
-	static byte		colorArray[SHADER_MAX_VERTEXES][4] __attribute__((aligned(16)));
+	static byte		clipBits[SHADER_MAX_VERTEXES] ALTIVEC_ALIGNED;
+	static float	texCoordsArray[SHADER_MAX_VERTEXES][2] ALTIVEC_ALIGNED;
+	static byte		colorArray[SHADER_MAX_VERTEXES][4] ALTIVEC_ALIGNED;
 	unsigned	hitIndexes[SHADER_MAX_INDEXES];
 	int		numIndexes;
 	float	scale;
@@ -445,7 +444,10 @@ static void ProjectDlightTexture( void ) {
 		backEnd.pc.c_dlightVertexes += tess.numVertexes;
 
 #ifdef Q3_ALTIVEC
-		if ( Com_UseAltiVec() ) {
+		// R_Ftol gives 0 for what it can't convert, and vec_cts doesn't: a color
+		// that can be converted keeps its products with the strength convertible
+		if ( Com_UseAltiVec() && R_FloatToIntValid( floatColor[0] ) &&
+			R_FloatToIntValid( floatColor[1] ) && R_FloatToIntValid( floatColor[2] ) ) {
 			RB_DlightVertexes_AltiVec( tess.xyz, tess.numVertexes, origin, radius, floatColor,
 				texCoordsArray, clipBits, colorArray );
 		} else

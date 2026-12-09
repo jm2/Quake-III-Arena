@@ -6,6 +6,7 @@
 #include "../code/renderer/tr_shade_calc.c"
 #include "../code/renderer/tr_surface.c"
 #include "../code/renderer/tr_altivec.c"
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,6 +145,21 @@ static void TestDiffuse( int test ) {
 		( (byte *)&entity.ambientLightInt )[i] = entity.ambientLight[i];
 	}
 	( (byte *)&entity.ambientLightInt )[3] = 255;
+	if ( test % 4 == 1 ) {
+		// past what R_Ftol converts, which gives 0
+		const float		extremes[] = { 3e9f, FLT_MAX, INFINITY, NAN };
+
+		for ( i = 0 ; i < 3 ; i++ ) {
+			entity.directedLight[i] = extremes[( test / 4 + i ) % 4];
+		}
+	}
+	if ( test % 4 == 3 ) {
+		// lighting never set up, as for tr.worldEntity: C gives every vertex an alpha of 0
+		VectorClear( entity.lightDir );
+		VectorClear( entity.ambientLight );
+		VectorClear( entity.directedLight );
+		entity.ambientLightInt = 0;
+	}
 
 	useAltiVec = qfalse;
 	RB_CalcDiffuseColor( tess.svars.colors[0] );
@@ -195,6 +211,18 @@ static void TestDlight( int test, int *numDrawn, int *numCulled ) {
 	for ( i = 0 ; i < 3 ; i++ ) {
 		light.transformed[i] = Random( -300, 300 );
 		light.color[i] = Random( 0, 1 );
+		if ( test % 3 == 0 ) {
+			// a lit mover's: CG_EntityEffects passes constantLight's 0 to 255
+			light.color[i] = (int)Random( 0, 255 );
+		}
+	}
+	if ( test % 6 == 1 ) {
+		// past what R_Ftol converts: the C loop draws these, and exactly
+		const float		extremes[] = { 1e8f, INFINITY, NAN };
+
+		for ( i = 0 ; i < 3 ; i++ ) {
+			light.color[i] = extremes[( test / 6 + i ) % 3];
+		}
 	}
 	light.radius = Random( 50, 600 );
 	light.additive = test % 2;
@@ -216,9 +244,12 @@ static void TestDlight( int test, int *numDrawn, int *numCulled ) {
 			for ( j = 0 ; j < 2 ; j++ ) {
 				Check( Close( drawn[0].texCoords[i][j], drawn[1].texCoords[i][j], 0.0001f ), "a texture coordinate", test, i );
 			}
-			for ( j = 0 ; j < 4 ; j++ ) {
-				Check( abs( drawn[0].colors[i][j] - drawn[1].colors[i][j] ) <= 1, "a dynamic light's color", test, i );
+			// within 1, as C writes them: past 255 they wrap, so 255 and 0 are neighbors
+			for ( j = 0 ; j < 3 ; j++ ) {
+				Check( (byte)( drawn[0].colors[i][j] - drawn[1].colors[i][j] + 1 ) <= 2, "a dynamic light's color", test, i );
 			}
+			Check( drawn[0].colors[i][3] == 255 && drawn[1].colors[i][3] == 255, "a dynamic light's alpha", test, i );
+			Check( test % 6 != 1 || !memcmp( drawn[0].colors[i], drawn[1].colors[i], 4 ), "an unconvertible light's color", test, i );
 		}
 	}
 	*numDrawn += drawn[0].numIndexes;
