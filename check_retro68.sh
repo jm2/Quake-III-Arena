@@ -12,7 +12,8 @@
 #   - powerpc-apple-macos-gcc --version, then gcc -c and g++ -c with the
 #     CMakeLists.txt compile flags (cc1, cc1plus, as);
 #   - powerpc-apple-macos-ar and -ranlib on the object, as CMake archives it;
-#   - powerpc-apple-macos-ld --version, and MakePEF, MakeImport and Rez with
+#   - powerpc-apple-macos-ld --version and -objdump --version (the build reads
+#     the AltiVec objects with objdump), and MakePEF, MakeImport and Rez with
 #     no input, which only has to get past the host loader;
 # and, unless --tools-only is given:
 #   - a C file that includes <MacTypes.h> and <math.h> is compiled, archived
@@ -225,7 +226,7 @@ run_probe() {
 }
 
 for tool in "$TARGET-gcc" "$TARGET-g++" "$TARGET-ar" "$TARGET-ranlib" \
-            "$TARGET-ld" MakePEF MakeImport Rez; do
+            "$TARGET-ld" "$TARGET-objdump" MakePEF MakeImport Rez; do
     require_tool "$tool"
 done
 
@@ -262,6 +263,7 @@ run_step "archiving the object ($TARGET-ar qc)" \
 run_step "indexing the archive ($TARGET-ranlib)" \
     "$BIN/$TARGET-ranlib" "$WORK/libcheck.a"
 run_step "$TARGET-ld --version" "$BIN/$TARGET-ld" --version
+run_step "$TARGET-objdump --version" "$BIN/$TARGET-objdump" --version
 run_probe MakePEF
 run_probe MakeImport
 run_probe Rez --help
