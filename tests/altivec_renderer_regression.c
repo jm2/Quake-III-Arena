@@ -148,10 +148,16 @@ static void TestDiffuse( int test ) {
 	if ( test % 4 == 1 ) {
 		// past what R_Ftol converts, which gives 0
 		const float		extremes[] = { 3e9f, FLT_MAX, INFINITY, NAN };
+		const float		ambients[] = { NAN, INFINITY, -INFINITY, -3e9f };
 
 		for ( i = 0 ; i < 3 ; i++ ) {
 			entity.directedLight[i] = extremes[( test / 4 + i ) % 4];
+			if ( test % 8 == 5 ) {
+				entity.ambientLight[i] = ambients[( test / 8 + i ) % 4];
+			}
 		}
+		// converting those to bytes would be undefined
+		entity.ambientLightInt = 0x204060ff;
 	}
 	if ( test % 4 == 2 ) {
 		// a negative dynamic light's: C keeps the low byte of what is below 0
