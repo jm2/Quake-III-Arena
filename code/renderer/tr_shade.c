@@ -398,6 +398,25 @@ static void DrawMultitextured( shaderCommands_t *input, int stage ) {
 
 
 
+#ifdef Q3_ALTIVEC
+/*
+===================
+DlightFitsAltiVec
+
+Whether RB_DlightVertexes_AltiVec gives what the C loop does. The radius must
+be finite and above 0: RE_AddDynamicLightToScene lets infinity and NaN through,
+and the AltiVec loop doesn't pick a strength of 1 by comparison. R_Ftol must be
+able to convert the colors, as then their products with the strength are too:
+it gives 0 for what it can't convert, and vec_cts doesn't.
+===================
+*/
+static qboolean DlightFitsAltiVec( float radius, const vec3_t floatColor ) {
+	return Com_UseAltiVec() && radius > 0.0f && R_FiniteFloat( radius ) &&
+		R_FloatToIntValid( floatColor[0] ) && R_FloatToIntValid( floatColor[1] ) &&
+		R_FloatToIntValid( floatColor[2] );
+}
+#endif
+
 /*
 ===================
 ProjectDlightTexture
@@ -444,10 +463,7 @@ static void ProjectDlightTexture( void ) {
 		backEnd.pc.c_dlightVertexes += tess.numVertexes;
 
 #ifdef Q3_ALTIVEC
-		// R_Ftol gives 0 for what it can't convert, and vec_cts doesn't: a color
-		// that can be converted keeps its products with the strength convertible
-		if ( Com_UseAltiVec() && R_FloatToIntValid( floatColor[0] ) &&
-			R_FloatToIntValid( floatColor[1] ) && R_FloatToIntValid( floatColor[2] ) ) {
+		if ( DlightFitsAltiVec( radius, floatColor ) ) {
 			RB_DlightVertexes_AltiVec( tess.xyz, tess.numVertexes, origin, radius, floatColor,
 				texCoordsArray, clipBits, colorArray );
 		} else

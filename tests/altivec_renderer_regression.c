@@ -153,6 +153,12 @@ static void TestDiffuse( int test ) {
 			entity.directedLight[i] = extremes[( test / 4 + i ) % 4];
 		}
 	}
+	if ( test % 4 == 2 ) {
+		// a negative dynamic light's: C keeps the low byte of what is below 0
+		for ( i = 0 ; i < 3 ; i++ ) {
+			entity.directedLight[i] = Random( -400, 0 );
+		}
+	}
 	if ( test % 4 == 3 ) {
 		// lighting never set up, as for tr.worldEntity: C gives every vertex an alpha of 0
 		VectorClear( entity.lightDir );
@@ -170,7 +176,7 @@ static void TestDiffuse( int test ) {
 
 	for ( i = 0 ; i < tess.numVertexes ; i++ ) {
 		for ( j = 0 ; j < 4 ; j++ ) {
-			Check( abs( tess.svars.colors[i][j] - colors[i][j] ) <= 1, "a color", test, i );
+			Check( tess.svars.colors[i][j] == colors[i][j], "a color", test, i );
 		}
 	}
 }
@@ -199,6 +205,8 @@ static void DrawElements( GLenum mode, GLsizei count, GLenum type, const void *i
 
 static void TestDlight( int test, int *numDrawn, int *numCulled ) {
 	static dlight_t		light;
+	// lights that go to the C loop: it must draw them exactly as it does without AltiVec
+	const qboolean		exact = test % 6 == 1 || test % 6 == 3;
 	int					i, j;
 
 	RandomVertexes( test + 1 );
@@ -217,7 +225,7 @@ static void TestDlight( int test, int *numDrawn, int *numCulled ) {
 		}
 	}
 	if ( test % 6 == 1 ) {
-		// past what R_Ftol converts: the C loop draws these, and exactly
+		// past what R_Ftol converts: what the C loop draws
 		const float		extremes[] = { 1e8f, INFINITY, NAN };
 
 		for ( i = 0 ; i < 3 ; i++ ) {
@@ -225,6 +233,12 @@ static void TestDlight( int test, int *numDrawn, int *numCulled ) {
 		}
 	}
 	light.radius = Random( 50, 600 );
+	if ( test % 6 == 3 ) {
+		// what the C loop draws: RE_AddDynamicLightToScene lets infinity and NaN through
+		const float		radii[] = { INFINITY, NAN, 0, -100 };
+
+		light.radius = radii[( test / 6 ) % 4];
+	}
 	light.additive = test % 2;
 	tess.dlightBits = 1;
 	backEnd.refdef.num_dlights = 1;
@@ -241,6 +255,11 @@ static void TestDlight( int test, int *numDrawn, int *numCulled ) {
 		!memcmp( drawn[0].indexes, drawn[1].indexes, sizeof( drawn[0].indexes ) ), "the lit triangles", test, drawn[1].numIndexes );
 	if ( drawn[0].numIndexes ) {
 		for ( i = 0 ; i < tess.numVertexes ; i++ ) {
+			if ( exact ) {
+				Check( !memcmp( drawn[0].texCoords[i], drawn[1].texCoords[i], sizeof( drawn[0].texCoords[i] ) ) &&
+					!memcmp( drawn[0].colors[i], drawn[1].colors[i], 4 ), "a vertex the C loop draws", test, i );
+				continue;
+			}
 			for ( j = 0 ; j < 2 ; j++ ) {
 				Check( Close( drawn[0].texCoords[i][j], drawn[1].texCoords[i][j], 0.0001f ), "a texture coordinate", test, i );
 			}
@@ -249,7 +268,6 @@ static void TestDlight( int test, int *numDrawn, int *numCulled ) {
 				Check( (byte)( drawn[0].colors[i][j] - drawn[1].colors[i][j] + 1 ) <= 2, "a dynamic light's color", test, i );
 			}
 			Check( drawn[0].colors[i][3] == 255 && drawn[1].colors[i][3] == 255, "a dynamic light's alpha", test, i );
-			Check( test % 6 != 1 || !memcmp( drawn[0].colors[i], drawn[1].colors[i], 4 ), "an unconvertible light's color", test, i );
 		}
 	}
 	*numDrawn += drawn[0].numIndexes;

@@ -68,9 +68,9 @@ static ID_INLINE vecUInt_t VecInterleave( vecByte_t bytes ) {
 =================
 VecFtol
 
-R_Ftol, for a byte from 0 to 255: it gives 0 for what it can't convert, from
-tooBig (2^31) up and for NaN. vec_cts gives 0 only for NaN, and -2^31 from -2^31
-down, which leaves 0 in such a byte too.
+R_Ftol, for a byte: it gives 0 for what it can't convert, from tooBig (2^31) up
+and for NaN. vec_cts gives 0 only for NaN, and -2^31 from -2^31 down, whose low
+byte is 0 too.
 =================
 */
 static ID_INLINE vecInt_t VecFtol( vecFloat_t value, vecFloat_t tooBig ) {
@@ -81,28 +81,12 @@ static ID_INLINE vecInt_t VecFtol( vecFloat_t value, vecFloat_t tooBig ) {
 =================
 VecColors
 
-Four opaque colors, from their red, green and blue, clamped to 255 as
-RB_CalcDiffuseColor clamps them. opaque is anything from 255 up.
+Four colors, as C writes ints into bytes: it keeps the low byte of each, and
+so does this. alpha is 255.
 =================
 */
-static ID_INLINE vecUInt_t VecColors( vecFloat_t red, vecFloat_t green, vecFloat_t blue, vecInt_t opaque,
-									 vecFloat_t tooBig ) {
-	return VecInterleave( vec_packsu( vec_packsu( VecFtol( red, tooBig ), VecFtol( green, tooBig ) ),
-		vec_packsu( VecFtol( blue, tooBig ), opaque ) ) );
-}
-
-/*
-=================
-VecWrappedColors
-
-Four colors as ProjectDlightTexture writes them, which keeps only the low byte
-of each: a lit mover's light can pass 255. opaque is 255. Its caller makes sure
-that R_Ftol could convert each.
-=================
-*/
-static ID_INLINE vecUInt_t VecWrappedColors( vecFloat_t red, vecFloat_t green, vecFloat_t blue, vecInt_t opaque ) {
-	return VecInterleave( (vecByte_t)vec_pack( vec_pack( vec_cts( red, 0 ), vec_cts( green, 0 ) ),
-		vec_pack( vec_cts( blue, 0 ), opaque ) ) );
+static ID_INLINE vecUInt_t VecColors( vecInt_t red, vecInt_t green, vecInt_t blue, vecInt_t alpha ) {
+	return VecInterleave( (vecByte_t)vec_pack( vec_pack( red, green ), vec_pack( blue, alpha ) ) );
 }
 
 /*
@@ -159,14 +143,14 @@ void RB_DiffuseColors_AltiVec( byte *colors, const vec4_t *normals, int numVerte
 	const vecFloat_t	directedBlue = VEC_SPLAT( ent->directedLight[2] );
 	const unsigned int	ambientLightInt = ent->ambientLightInt;
 	const vecUInt_t		ambientLightInts = VEC_SPLAT( ambientLightInt );
-	vecInt_t			opaque = VEC_SPLAT( 1 );
+	vecInt_t			one = VEC_SPLAT( 1 ), most;
 	vecUInt_t			highBit = VEC_SPLAT( 0x80000000u );
 	vecFloat_t			tooBig;
 	vecUInt_t			*out = (vecUInt_t *)colors;
 	int					i;
 
-	VEC_KEEP( opaque );
-	opaque = opaque << 8;
+	VEC_KEEP( one );
+	most = ( one << 8 ) - one;
 	// 2^31, from a constant GCC builds in registers (a shift by 31 it loads)
 	VEC_KEEP( highBit );
 	tooBig = vec_ctf( highBit, 0 );
@@ -178,9 +162,11 @@ void RB_DiffuseColors_AltiVec( byte *colors, const vec4_t *normals, int numVerte
 		VecLoadXyz( normals + i, &x, &y, &z );
 		// in the order GCC fuses the C loop's, so that the colors match
 		incoming = vec_madd( z, dirZ, vec_madd( x, dirX, y * dirY ) );
-		lit = VecColors( vec_madd( incoming, directedRed, ambientRed ),
-			vec_madd( incoming, directedGreen, ambientGreen ),
-			vec_madd( incoming, directedBlue, ambientBlue ), opaque, tooBig );
+		// clamped to 255 as C clamps them, only from above: a negative light can
+		// leave one below 0
+		lit = VecColors( vec_min( VecFtol( vec_madd( incoming, directedRed, ambientRed ), tooBig ), most ),
+			vec_min( VecFtol( vec_madd( incoming, directedGreen, ambientGreen ), tooBig ), most ),
+			vec_min( VecFtol( vec_madd( incoming, directedBlue, ambientBlue ), tooBig ), most ), most );
 		// where the light doesn't reach, ambientLightInt as it is, as in C: an
 		// entity whose lighting was never set up, like tr.worldEntity, has 0 there
 		dark = (vecUInt_t)( incoming <= zero );
@@ -237,7 +223,9 @@ void RB_DlightVertexes_AltiVec( const vec4_t *xyz, int numVertexes, const vec3_t
 		// full strength within half the radius, and none past all of it
 		modulate = ( radii - vec_abs( height ) ) * scale;
 		modulate = vec_min( vec_max( modulate + modulate, zero ), one );
-		*outColors++ = VecWrappedColors( modulate * red, modulate * green, modulate * blue, ( bit << 8 ) - bit );
+		// a lit mover's color can pass 255; the caller makes sure R_Ftol could convert it
+		*outColors++ = VecColors( vec_cts( modulate * red, 0 ), vec_cts( modulate * green, 0 ),
+			vec_cts( modulate * blue, 0 ), ( bit << 8 ) - bit );
 	}
 }
 
