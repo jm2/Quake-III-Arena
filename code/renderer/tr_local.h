@@ -1517,6 +1517,14 @@ void	RB_CalcColorFromOneMinusEntity( unsigned char *dstColors );
 void	RB_CalcSpecularAlpha( unsigned char *alphas );
 void	RB_CalcDiffuseColor( unsigned char *colors );
 
+// tr_altivec.c
+void	R_LerpMeshXyz_AltiVec( vec4_t *outXyz, const short *newXyz, float newScale,
+							  const short *oldXyz, float oldScale, int numVerts );
+void	RB_DiffuseColors_AltiVec( byte *colors, const vec4_t *normals, int numVertexes, const trRefEntity_t *ent );
+void	RB_DlightVertexes_AltiVec( const vec4_t *xyz, int numVertexes, const vec3_t origin, float radius,
+								  const vec3_t floatColor, vec2_t *texCoords, byte *clipBits, color4ub_t *colors );
+
+
 /*
 =============================================================
 

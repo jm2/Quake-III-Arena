@@ -93,6 +93,10 @@ cvar_t	*com_authServer;
 cvar_t	*com_blood;
 cvar_t	*com_buildScript;	// for automated data building scripts
 cvar_t	*com_introPlayed;
+#ifdef Q3_ALTIVEC
+static cvar_t	*com_altivec;
+static qboolean	com_hasAltiVec;
+#endif
 cvar_t	*cl_paused;
 cvar_t	*sv_paused;
 cvar_t	*com_cameraMode;
@@ -2543,6 +2547,17 @@ static void Com_WriteCDKey( const char *filename, const char *ikey ) {
 #endif
 
 
+#ifdef Q3_ALTIVEC
+/*
+=================
+Com_UseAltiVec
+=================
+*/
+qboolean Com_UseAltiVec( void ) {
+	return com_hasAltiVec && com_altivec->integer;
+}
+#endif
+
 /*
 =================
 Com_Init
@@ -2667,6 +2682,12 @@ void Com_Init( char *commandLine ) {
 	com_buildScript = Cvar_Get( "com_buildScript", "0", 0 );
 
 	com_introPlayed = Cvar_Get( "com_introplayed", "0", CVAR_ARCHIVE);
+
+#ifdef Q3_ALTIVEC
+	com_altivec = Cvar_Get( "com_altivec", "1", CVAR_ARCHIVE );
+	com_hasAltiVec = Sys_HasAltiVec();
+	Com_Printf( "AltiVec: %s\n", !com_hasAltiVec ? "not available" : com_altivec->integer ? "on" : "off" );
+#endif
 
 #if defined(_WIN32) && defined(_DEBUG)
 	com_noErrorInterrupt = Cvar_Get( "com_noErrorInterrupt", "0", 0 );

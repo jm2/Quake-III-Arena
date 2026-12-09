@@ -59,10 +59,11 @@ jobs:
             create_appledouble.py \
             generate_icon_r.py \
             macbinary_encode.py \
-            ndif_image.py
+            ndif_image.py \
+            cmake/altivec_constants.py
 
       - name: Check prioritized issue ledger
-        run: python -m unittest tests.test_review_ledger tests.test_renderer_build_manifests -v
+        run: python -m unittest tests.test_review_ledger tests.test_renderer_build_manifests tests.test_altivec_constants -v
 
   packaging-tools:
     name: Packaging tools (Python ${{ matrix.python }})

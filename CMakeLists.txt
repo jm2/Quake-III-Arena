@@ -112,6 +112,13 @@ file(GLOB CLIENT_SRCS code/client/*.c)
 file(GLOB RENDERER_SRCS code/renderer/*.c)
 # What the renderer computes is only drawn, so it may fuse multiply-adds.
 set_property(SOURCE ${RENDERER_SRCS} APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=fast)
+# AltiVec, only in these files: a G3 can't run any code that has it, and Sys_HasAltiVec
+# keeps it from calling these. VRSAVE tells Mac OS 9 which vector registers to keep.
+if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")
+  add_definitions(-DQ3_ALTIVEC)
+  set(ALTIVEC_SRCS code/client/snd_altivec.c code/renderer/tr_altivec.c)
+  set_property(SOURCE ${ALTIVEC_SRCS} APPEND PROPERTY COMPILE_OPTIONS -maltivec -mabi=altivec -mvrsave -Wa,-maltivec)
+endif()
 # The revision built, for the first line of the boot log (mac_main.c).
 find_package(Git QUIET)
 set(QUAKE3_BUILD_REV "unknown")
@@ -397,6 +404,14 @@ if(NOT RETRO68_MAKEPEF OR NOT RETRO68_REZ)
     message(FATAL_ERROR "Retro68 MakePEF and Rez are required to build a Classic application.")
 endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+# cmake/altivec_constants.py reads the AltiVec objects with it
+if(ALTIVEC_SRCS)
+    find_program(RETRO68_OBJDUMP powerpc-apple-macos-objdump
+        HINTS "${RETRO68_BIN_DIR}" "${CMAKE_SOURCE_DIR}/tools/Retro68-build/bin")
+    if(NOT RETRO68_OBJDUMP)
+        message(FATAL_ERROR "Retro68's powerpc-apple-macos-objdump is required to check the AltiVec code.")
+    endif()
+endif()
 
 # Rez needs Types.r and CodeFragments.r (issue #50): prefer Retro68's prepared
 # Universal Interfaces, then the source SDK's (CR line endings are accepted).
@@ -436,10 +451,16 @@ function(quake3_add_classic_application target)
     set_target_properties(${target} PROPERTIES OUTPUT_NAME "${target}.xcoff")
     # The static module check (cmake/Quake3StaticModules.cmake) must pass first.
     get_property(static_modules_report TARGET ${target} PROPERTY QUAKE3_STATIC_MODULES_REPORT)
+    set(altivec_check "")
+    if(ALTIVEC_SRCS)
+        set(altivec_check COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/cmake/altivec_constants.py"
+            "${RETRO68_OBJDUMP}" "${CMAKE_BINARY_DIR}/CMakeFiles/${target}.dir")
+    endif()
     add_custom_command(
         OUTPUT "${target}.pef"
+        ${altivec_check}
         COMMAND "${RETRO68_MAKEPEF}" "$<TARGET_FILE:${target}>" -o "${target}.pef"
-        DEPENDS ${target} ${static_modules_report}
+        DEPENDS ${target} ${static_modules_report} "${CMAKE_SOURCE_DIR}/cmake/altivec_constants.py"
         COMMENT "Converting ${target} to PEF"
         VERBATIM)
     # The SIZE minimum must hold the engine's fixed demand and this image

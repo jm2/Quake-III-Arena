@@ -183,6 +183,9 @@ int  S_AdpcmMemoryNeeded( const wavinfo_t *info );
 void S_AdpcmEncodeSound( sfx_t *sfx, short *samples );
 void S_AdpcmGetSamples(sndBuffer *chunk, short *to);
 
+// snd_altivec.c
+void S_PaintSamples_AltiVec( portable_samplepair_t *samp, const short *samples, int count, int leftvol, int rightvol );
+
 // wavelet function
 
 #define SENTINEL_MULAW_ZERO_RUN 127

@@ -805,6 +805,13 @@ void 		QDECL Com_Error( int code, const char *fmt, ... ) Q_PRINTF_FORMAT( 2, 3 )
 void 		Com_Quit_f( void );
 int			Com_EventLoop( void );
 int			Com_Milliseconds( void );	// will be journaled properly
+#ifdef Q3_ALTIVEC
+qboolean	Com_UseAltiVec( void );		// the Mac has it, and com_altivec is on
+// for what the AltiVec loops load or store whole: they ignore an address's low four bits
+#define	ALTIVEC_ALIGNED	__attribute__((aligned(16)))
+#else
+#define	ALTIVEC_ALIGNED
+#endif
 unsigned	Com_BlockChecksum( const void *buffer, int length );
 unsigned	Com_BlockChecksumKey (void *buffer, int length, int key);
 int			Com_HashKey(char *string, int maxlen);
@@ -1132,6 +1139,9 @@ void	Sys_EndProfiling( void );
 
 qboolean Sys_LowPhysicalMemory();
 unsigned int Sys_ProcessorCount();
+#ifdef Q3_ALTIVEC
+qboolean Sys_HasAltiVec( void );
+#endif
 
 int Sys_MonkeyShouldBeSpanked( void );
 void Sys_LogPrintf( const char *fmt, ... ) Q_PRINTF_FORMAT( 1, 2 ); // Direct synchronous logging

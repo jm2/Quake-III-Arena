@@ -1991,10 +1991,11 @@ fi
 
 # Configure CMakeLists.txt with the Retro68 toolchain file and the host
 # compiler behind powerpc-apple-macos-gcc/g++ names, next to stub MakePEF, Rez,
-# ld and nm (the configure only reads ld's default linker script). Nothing is
-# built. The base build must compile only what Quake3 links, every tracked
-# code/mac source must go into the application, and CMake must know the
-# system the toolchain file names.
+# ld, nm and objdump (the configure only reads ld's default linker script).
+# Nothing is built. The base build must compile only what Quake3 links, every
+# tracked code/mac source must go into the application, the AltiVec objects
+# must be checked before MakePEF, and CMake must know the system the toolchain
+# file names.
 Q3_CMAKE="$Q3_TEST_WORK/cmake-inputs"
 Q3_HOST_CC="$(command -v "${CC:-cc}" 2> /dev/null)"
 Q3_HOST_CXX="$(command -v "${CXX:-c++}" 2> /dev/null)"
@@ -2002,7 +2003,7 @@ if command -v cmake > /dev/null 2>&1 && [ -n "$Q3_HOST_CC" ] && [ -n "$Q3_HOST_C
     mkdir -p "$Q3_CMAKE/bin" "$Q3_CMAKE/universal/RIncludes"
     printf '#!/bin/sh\nexec %q "$@"\n' "$Q3_HOST_CC" > "$Q3_CMAKE/bin/powerpc-apple-macos-gcc"
     printf '#!/bin/sh\nexec %q "$@"\n' "$Q3_HOST_CXX" > "$Q3_CMAKE/bin/powerpc-apple-macos-g++"
-    for tool in MakePEF Rez powerpc-apple-macos-nm; do
+    for tool in MakePEF Rez powerpc-apple-macos-nm powerpc-apple-macos-objdump; do
         printf '#!/bin/sh\nexit 1\n' > "$Q3_CMAKE/bin/$tool"
     done
     printf '%s\n' '#!/bin/sh' 'echo =====' 'cat <<EOF' 'SECTIONS' '{' \
@@ -2021,6 +2022,9 @@ if command -v cmake > /dev/null 2>&1 && [ -n "$Q3_HOST_CC" ] && [ -n "$Q3_HOST_C
     expect "CMakeLists.txt configures with the Retro68 toolchain file" 0 "Generating done"
     check "CMake knows the system the Retro68 toolchain file names" \
         bash -c '! grep -B 1 -A 2 "System is unknown to cmake" "$1"' _ "$Q3_OUT"
+    check "the AltiVec objects are checked before MakePEF" \
+        grep -q -- "altivec_constants.py .*powerpc-apple-macos-objdump .*/CMakeFiles/Quake3.dir" \
+        "$Q3_CMAKE/build/CMakeFiles/Quake3_APPL.dir/build.make"
 
     # base_build_links_every_library BUILD: every archive the base build
     # compiles is one Quake3 links. Under pipefail, grep -q can exit on its
