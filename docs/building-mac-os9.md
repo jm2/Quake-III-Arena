@@ -173,7 +173,8 @@ Rez and MakeImport fail to load their shared libraries, and CMake would then
 report only that the compiler identification is unknown. The check therefore
 runs the toolchain in a scratch directory under `${TMPDIR:-/var/tmp}`, which
 takes well under a second: `gcc --version`, `gcc -c` and `g++ -c` with the
-`CMakeLists.txt` flags, `ar` and `ranlib` on the object, `ld --version`, and
+`CMakeLists.txt` flags, `ar` and `ranlib` on the object, `ld --version`,
+`objdump --version` (the build reads the AltiVec objects with it), and
 MakePEF, MakeImport and Rez without input. It then links a small C file with
 `-lm -lInterfaceLib`, converts it with MakePEF (the result must start with
 `Joy!peff`/`pwpc`) and has Rez build an application from it. Run it by hand

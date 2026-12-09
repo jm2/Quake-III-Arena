@@ -204,6 +204,9 @@ make_toolchain() {
     write_stub "$dir/bin/powerpc-apple-macos-ld" \
         '[ "$1" = --version ] && { echo "GNU ld (GNU Binutils) 2.39"; exit 0; }' \
         'exit 1'
+    write_stub "$dir/bin/powerpc-apple-macos-objdump" \
+        '[ "$1" = --version ] && { echo "GNU objdump (GNU Binutils) 2.39"; exit 0; }' \
+        'exit 1'
     write_stub "$dir/bin/MakePEF" \
         '[ "$#" -eq 0 ] && { echo "makepef: no input file specified." >&2; exit 1; }' \
         "$Q3_OUTPUT_ARG" \
@@ -355,8 +358,8 @@ check "full check links the archive into an XCOFF image" \
     grep -q -E -- "^powerpc-apple-macos-gcc .*-Wl,--whole-archive .*libcheck\.a -Wl,--no-whole-archive -lm -lInterfaceLib -o .*check\.xcoff$" "$TC/calls.log"
 check "full check converts with MakePEF and builds with Rez" \
     grep -q -E -- "^Rez .*check\.r -t APPL -c IDQ3 --data .*check\.pef -o .*check\.bin$" "$TC/calls.log"
-check "full check runs the C++ compiler, ar, ranlib, ld and MakeImport" \
-    bash -c 'for tool in g++ ar ranlib ld; do grep -q "^powerpc-apple-macos-$tool " "$1" || exit 1; done; grep -q "^MakeImport" "$1"' _ "$TC/calls.log"
+check "full check runs the C++ compiler, ar, ranlib, ld, objdump and MakeImport" \
+    bash -c 'for tool in g++ ar ranlib ld objdump; do grep -q "^powerpc-apple-macos-$tool " "$1" || exit 1; done; grep -q "^MakeImport" "$1"' _ "$TC/calls.log"
 
 fresh_toolchain
 run_check --tools-only "$TC"
@@ -382,6 +385,18 @@ fresh_toolchain
 loader_error "$TC/bin/powerpc-apple-macos-ar" libfl.so.2
 run_check "$TC"
 expect "ar that cannot load libfl fails" 1 "archiving the object" "libfl.so.2"
+
+# the build reads the AltiVec objects with objdump (cmake/altivec_constants.py)
+fresh_toolchain
+loader_error "$TC/bin/powerpc-apple-macos-objdump" libzstd.so.1
+run_check --tools-only "$TC"
+expect "objdump that cannot load fails --tools-only" 1 \
+    "powerpc-apple-macos-objdump --version failed" "libzstd.so.1"
+
+fresh_toolchain
+rm "$TC/bin/powerpc-apple-macos-objdump"
+run_check "$TC"
+expect "missing objdump fails" 1 "powerpc-apple-macos-objdump is missing or not executable in $TC/bin."
 
 fresh_toolchain
 rm "$TC/bin/MakePEF"
@@ -1406,6 +1421,17 @@ if command -v pwsh > /dev/null 2>&1; then
     run_ps_check -ToolsOnly -InstallDir "$TC"
     expect "check_retro68.ps1 fails a MakePEF that cannot load Boost" 1 \
         "MakePEF could not start (exit status 127)" "libboost_filesystem.so.1.91.0"
+
+    fresh_toolchain
+    loader_error "$TC/bin/powerpc-apple-macos-objdump" libzstd.so.1
+    run_ps_check -ToolsOnly -InstallDir "$TC"
+    expect "check_retro68.ps1 fails an objdump that cannot load" 1 \
+        "powerpc-apple-macos-objdump --version failed" "libzstd.so.1"
+
+    fresh_toolchain
+    rm "$TC/bin/powerpc-apple-macos-objdump"
+    run_ps_check -InstallDir "$TC"
+    expect "check_retro68.ps1 fails a missing objdump" 1 "powerpc-apple-macos-objdump is missing"
 
     fresh_toolchain
     pef_header "$TC" "joy!peffpwpc"

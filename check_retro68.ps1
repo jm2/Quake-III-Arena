@@ -235,6 +235,7 @@ $Gxx = Find-Tool "$Target-g++"
 $Ar = Find-Tool "$Target-ar"
 $Ranlib = Find-Tool "$Target-ranlib"
 $Ld = Find-Tool "$Target-ld"
+$Objdump = Find-Tool "$Target-objdump"
 $MakePEF = Find-Tool "MakePEF"
 $MakeImport = Find-Tool "MakeImport"
 $Rez = Find-Tool "Rez"
@@ -283,6 +284,7 @@ Invoke-Step "compiling a C++ file ($Target-g++ -c)" $Gxx `
 Invoke-Step "archiving the object ($Target-ar qc)" $Ar @("qc", $CheckLibrary, $CheckObject)
 Invoke-Step "indexing the archive ($Target-ranlib)" $Ranlib @($CheckLibrary)
 Invoke-Step "$Target-ld --version" $Ld @("--version")
+Invoke-Step "$Target-objdump --version" $Objdump @("--version")
 Invoke-Probe "MakePEF" $MakePEF @()
 Invoke-Probe "MakeImport" $MakeImport @()
 Invoke-Probe "Rez" $Rez @("--help")
