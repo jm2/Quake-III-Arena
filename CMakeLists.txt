@@ -35,7 +35,8 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=gnu99 -fgnu89-inline -O2 -g -fno-strict
 #   -fno-delete-null-pointer-checks: low memory is mapped on Mac OS 9, so a
 #       NULL dereference carries on and a later NULL check still has to run.
 #   -ffp-contract=off: no fused multiply-add. fmadds rounds once, so Pmove
-#       and friends would not match the x86 peers of a network game.
+#       and friends would not match the x86 peers of a network game. The
+#       renderer, below, has no such peers.
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fwrapv -fno-delete-null-pointer-checks -ffp-contract=off")
 # -fno-aggressive-loop-optimizations: a loop's own bound stays. GCC otherwise
 # assumes no iteration indexes past an array, and drops the second test of
@@ -109,6 +110,8 @@ file(GLOB COMMON_SRCS code/qcommon/*.c)
 file(GLOB SERVER_SRCS code/server/*.c)
 file(GLOB CLIENT_SRCS code/client/*.c)
 file(GLOB RENDERER_SRCS code/renderer/*.c)
+# What the renderer computes is only drawn, so it may fuse multiply-adds.
+set_property(SOURCE ${RENDERER_SRCS} APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=fast)
 # The revision built, for the first line of the boot log (mac_main.c).
 find_package(Git QUIET)
 set(QUAKE3_BUILD_REV "unknown")
