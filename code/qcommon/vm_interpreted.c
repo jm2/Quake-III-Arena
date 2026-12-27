@@ -241,24 +241,6 @@ static qboolean VM_ValidReturnAddress( const byte *instructionStarts, int codeLe
 	       ((instructionStarts[pc >> 3] >> (pc & 7)) & 1);
 }
 
-/* Operands required before executing each opcode. Positive stack growth is
- * limited separately for CONST, LOCAL, and PUSH; CALL replaces its target.
- * OP_UNDEF, past the last instruction, needs none: it reports the pc. */
-static int VM_RequiredOperands( int op ) {
-	switch ( op ) {
-	case OP_UNDEF: case OP_IGNORE: case OP_BREAK: case OP_ENTER:
-	case OP_CONST: case OP_LOCAL: case OP_PUSH:
-		return 0;
-	case OP_LEAVE: case OP_CALL: case OP_POP: case OP_JUMP:
-	case OP_LOAD1: case OP_LOAD2: case OP_LOAD4: case OP_ARG:
-	case OP_SEX8: case OP_SEX16: case OP_NEGI: case OP_BCOM:
-	case OP_NEGF: case OP_CVIF: case OP_CVFI:
-		return 1;
-	default:
-		return 2;
-	}
-}
-
 /*
 ==============
 VM_Call
@@ -376,6 +358,20 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 
 #define r2 codeImage[programCounter]
 
+	// Each instruction first checks that the operand stack holds the
+	// operands it takes, or has room for the one it pushes: stack[0] and
+	// stack[1] are only there for the cached reads below.
+#define VM_OPERANDS(count) do { \
+	if ( opStack < stack + 1 + (count) ) { \
+		VM_INTERPRETER_ERROR( "VM operand stack underflow" ); \
+	} \
+} while (0)
+#define VM_PUSH_ROOM() do { \
+	if ( opStack == stack + MAX_STACK ) { \
+		VM_INTERPRETER_ERROR( "VM operand stack overflow" ); \
+	} \
+} while (0)
+
 	while ( 1 ) {
 		int		opcode,	r0, r1;
 //		unsigned int	r2;
@@ -388,13 +384,6 @@ nextInstruction2:
 		// return is checked to land on an instruction: nothing else but the
 		// OP_UNDEF after the last instruction can be fetched.
 		opcode = codeImage[programCounter++];
-		if ( opStack - (stack + 1) < VM_RequiredOperands( opcode ) ) {
-			VM_INTERPRETER_ERROR( "VM operand stack underflow" );
-		}
-		if ( (opcode == OP_CONST || opcode == OP_LOCAL || opcode == OP_PUSH) &&
-		     opStack == stack + MAX_STACK ) {
-			VM_INTERPRETER_ERROR( "VM operand stack overflow" );
-		}
 #ifdef DEBUG_VM
 		if ( vm_debugLevel > 1 ) {
 			Com_Printf( "%s %s\n", DEBUGSTR, opnames[opcode] );
@@ -412,6 +401,7 @@ nextInstruction2:
 			vm->breakCount++;
 			goto nextInstruction2;
 		case OP_CONST:
+			VM_PUSH_ROOM();
 			opStack++;
 			r1 = r0;
 			r0 = *opStack = r2;
@@ -419,6 +409,7 @@ nextInstruction2:
 			programCounter += 4;
 			goto nextInstruction2;
 		case OP_LOCAL:
+			VM_PUSH_ROOM();
 			opStack++;
 			r1 = r0;
 			r0 = *opStack = (int)((unsigned int)r2 + (unsigned int)programStack);
@@ -427,6 +418,7 @@ nextInstruction2:
 			goto nextInstruction2;
 
 		case OP_LOAD4:
+			VM_OPERANDS( 1 );
 			v1 = r0 & dataMask;
 			if ( !VM_DataRange( vm, v1, 4 ) ) {
 				VM_INTERPRETER_ERROR( "VM LOAD4 out of range" );
@@ -437,6 +429,7 @@ nextInstruction2:
 			r0 = *opStack;
 			goto nextInstruction2;
 		case OP_LOAD2:
+			VM_OPERANDS( 1 );
 			{
 				unsigned short value;
 				v1 = r0 & dataMask;
@@ -448,10 +441,12 @@ nextInstruction2:
 			}
 			goto nextInstruction2;
 		case OP_LOAD1:
+			VM_OPERANDS( 1 );
 			r0 = *opStack = image[r0 & dataMask];
 			goto nextInstruction2;
 
 		case OP_STORE4:
+			VM_OPERANDS( 2 );
 			// Preserve legacy store-address alignment as well as masking.
 			v1 = r1 & (dataMask & ~3);
 			if ( !VM_DataRange( vm, v1, 4 ) ) {
@@ -461,6 +456,7 @@ nextInstruction2:
 			opStack -= 2;
 			goto nextInstruction;
 		case OP_STORE2:
+			VM_OPERANDS( 2 );
 			v1 = r1 & (dataMask & ~1);
 			if ( !VM_DataRange( vm, v1, 2 ) ) {
 				VM_INTERPRETER_ERROR( "VM STORE2 out of range" );
@@ -469,11 +465,13 @@ nextInstruction2:
 			opStack -= 2;
 			goto nextInstruction;
 		case OP_STORE1:
+			VM_OPERANDS( 2 );
 			image[ r1&dataMask ] = r0;
 			opStack -= 2;
 			goto nextInstruction;
 
 		case OP_ARG:
+			VM_OPERANDS( 1 );
 			// Unlike general data addresses, stack arguments must not wrap.
 			v1 = codeImage[programCounter];
 			if ( (v1 & 3) || !VM_DataRange( vm, programStack + v1, 4 ) ) {
@@ -485,6 +483,7 @@ nextInstruction2:
 			goto nextInstruction;
 
 		case OP_BLOCK_COPY:
+			VM_OPERANDS( 2 );
 			{
 				int count = r2;
 				int source = r0 & dataMask, dest = r1 & dataMask;
@@ -502,6 +501,7 @@ nextInstruction2:
 			goto nextInstruction;
 
 		case OP_CALL:
+			VM_OPERANDS( 1 );
 			// save current program counter
 			*(int *)&image[ programStack ] = programCounter;
 			
@@ -577,9 +577,11 @@ nextInstruction2:
 
 		// push and pop are only needed for discarded or bad function return values
 		case OP_PUSH:
+			VM_PUSH_ROOM();
 			*++opStack = 0;
 			goto nextInstruction;
 		case OP_POP:
+			VM_OPERANDS( 1 );
 			opStack--;
 			goto nextInstruction;
 
@@ -611,6 +613,7 @@ nextInstruction2:
 #endif
 			goto nextInstruction;
 		case OP_LEAVE:
+			VM_OPERANDS( 1 );
 			// remove our stack frame
 			v1 = r2;
 
@@ -647,6 +650,7 @@ nextInstruction2:
 		*/
 
 		case OP_JUMP:
+			VM_OPERANDS( 1 );
 			if ( (unsigned int)r0 >= vm->instructionPointersLength / sizeof(int) ) {
 				VM_INTERPRETER_ERROR( "VM JUMP target out of range" );
 			}
@@ -655,6 +659,7 @@ nextInstruction2:
 			goto nextInstruction;
 
 		case OP_EQ:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( r1 == r0 ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -665,6 +670,7 @@ nextInstruction2:
 			}
 
 		case OP_NE:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( r1 != r0 ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -675,6 +681,7 @@ nextInstruction2:
 			}
 
 		case OP_LTI:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( r1 < r0 ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -685,6 +692,7 @@ nextInstruction2:
 			}
 
 		case OP_LEI:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( r1 <= r0 ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -695,6 +703,7 @@ nextInstruction2:
 			}
 
 		case OP_GTI:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( r1 > r0 ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -705,6 +714,7 @@ nextInstruction2:
 			}
 
 		case OP_GEI:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( r1 >= r0 ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -715,6 +725,7 @@ nextInstruction2:
 			}
 
 		case OP_LTU:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( ((unsigned)r1) < ((unsigned)r0) ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -725,6 +736,7 @@ nextInstruction2:
 			}
 
 		case OP_LEU:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( ((unsigned)r1) <= ((unsigned)r0) ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -735,6 +747,7 @@ nextInstruction2:
 			}
 
 		case OP_GTU:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( ((unsigned)r1) > ((unsigned)r0) ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -745,6 +758,7 @@ nextInstruction2:
 			}
 
 		case OP_GEU:
+			VM_OPERANDS( 2 );
 			opStack -= 2;
 			if ( ((unsigned)r1) >= ((unsigned)r0) ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
@@ -755,6 +769,7 @@ nextInstruction2:
 			}
 
 		case OP_EQF:
+			VM_OPERANDS( 2 );
 			if ( ((float *)opStack)[-1] == *(float *)opStack ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
 				opStack -= 2;
@@ -766,6 +781,7 @@ nextInstruction2:
 			}
 
 		case OP_NEF:
+			VM_OPERANDS( 2 );
 			if ( ((float *)opStack)[-1] != *(float *)opStack ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
 				opStack -= 2;
@@ -777,6 +793,7 @@ nextInstruction2:
 			}
 
 		case OP_LTF:
+			VM_OPERANDS( 2 );
 			if ( ((float *)opStack)[-1] < *(float *)opStack ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
 				opStack -= 2;
@@ -788,6 +805,7 @@ nextInstruction2:
 			}
 
 		case OP_LEF:
+			VM_OPERANDS( 2 );
 			if ( ((float *)opStack)[-1] <= *(float *)opStack ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
 				opStack -= 2;
@@ -799,6 +817,7 @@ nextInstruction2:
 			}
 
 		case OP_GTF:
+			VM_OPERANDS( 2 );
 			if ( ((float *)opStack)[-1] > *(float *)opStack ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
 				opStack -= 2;
@@ -810,6 +829,7 @@ nextInstruction2:
 			}
 
 		case OP_GEF:
+			VM_OPERANDS( 2 );
 			if ( ((float *)opStack)[-1] >= *(float *)opStack ) {
 				programCounter = r2;	//vm->instructionPointers[r2];
 				opStack -= 2;
@@ -832,17 +852,21 @@ nextInstruction2:
 		// faults), so define them as 0 and the wrapped quotient INT_MIN.
 
 		case OP_NEGI:
+			VM_OPERANDS( 1 );
 			*opStack = (int)(0u - (unsigned int)r0);
 			goto nextInstruction;
 		case OP_ADD:
+			VM_OPERANDS( 2 );
 			opStack[-1] = (int)((unsigned int)r1 + (unsigned int)r0);
 			opStack--;
 			goto nextInstruction;
 		case OP_SUB:
+			VM_OPERANDS( 2 );
 			opStack[-1] = (int)((unsigned int)r1 - (unsigned int)r0);
 			opStack--;
 			goto nextInstruction;
 		case OP_DIVI:
+			VM_OPERANDS( 2 );
 			// x / 0 is 0; INT_MIN / -1 wraps to INT_MIN.
 			if ( r0 == 0 ) {
 				opStack[-1] = 0;
@@ -854,10 +878,12 @@ nextInstruction2:
 			opStack--;
 			goto nextInstruction;
 		case OP_DIVU:
+			VM_OPERANDS( 2 );
 			opStack[-1] = r0 == 0 ? 0 : ((unsigned)r1) / ((unsigned)r0);
 			opStack--;
 			goto nextInstruction;
 		case OP_MODI:
+			VM_OPERANDS( 2 );
 			// Remainders are x - (x / y) * y, so x % 0 keeps x whatever
 			// divw/divwu returned, as on PowerPC; INT_MIN % -1 is 0.
 			if ( r0 == -1 ) {
@@ -868,33 +894,40 @@ nextInstruction2:
 			opStack--;
 			goto nextInstruction;
 		case OP_MODU:
+			VM_OPERANDS( 2 );
 			if ( r0 != 0 ) {
 				opStack[-1] = ((unsigned)r1) % (unsigned)r0;
 			}
 			opStack--;
 			goto nextInstruction;
 		case OP_MULI:
+			VM_OPERANDS( 2 );
 			opStack[-1] = (int)((unsigned int)r1 * (unsigned int)r0);
 			opStack--;
 			goto nextInstruction;
 		case OP_MULU:
+			VM_OPERANDS( 2 );
 			opStack[-1] = ((unsigned)r1) * ((unsigned)r0);
 			opStack--;
 			goto nextInstruction;
 
 		case OP_BAND:
+			VM_OPERANDS( 2 );
 			opStack[-1] = ((unsigned)r1) & ((unsigned)r0);
 			opStack--;
 			goto nextInstruction;
 		case OP_BOR:
+			VM_OPERANDS( 2 );
 			opStack[-1] = ((unsigned)r1) | ((unsigned)r0);
 			opStack--;
 			goto nextInstruction;
 		case OP_BXOR:
+			VM_OPERANDS( 2 );
 			opStack[-1] = ((unsigned)r1) ^ ((unsigned)r0);
 			opStack--;
 			goto nextInstruction;
 		case OP_BCOM:
+			VM_OPERANDS( 1 );
 			*opStack = ~ ((unsigned)r0);
 			goto nextInstruction;
 
@@ -902,10 +935,12 @@ nextInstruction2:
 		// shift every bit out, so 1 << 32 is 0 and sraw fills with the sign,
 		// while 64 shifts by 0. x86 would mask to five bits (1 << 32 == 1).
 		case OP_LSH:
+			VM_OPERANDS( 2 );
 			opStack[-1] = (r0 & 32) ? 0 : (int)((unsigned int)r1 << (r0 & 31));
 			opStack--;
 			goto nextInstruction;
 		case OP_RSHI:
+			VM_OPERANDS( 2 );
 			r0 = (r0 & 32) ? 31 : (r0 & 31);	// sign fill equals a 31-bit shift
 			// Spell out sign extension without implementation-defined shifts.
 			opStack[-1] = (int)((unsigned int)r1 >> r0);
@@ -915,34 +950,42 @@ nextInstruction2:
 			opStack--;
 			goto nextInstruction;
 		case OP_RSHU:
+			VM_OPERANDS( 2 );
 			opStack[-1] = (r0 & 32) ? 0 : ((unsigned)r1) >> (r0 & 31);
 			opStack--;
 			goto nextInstruction;
 
 		case OP_NEGF:
+			VM_OPERANDS( 1 );
 			*(float *)opStack =  -*(float *)opStack;
 			goto nextInstruction;
 		case OP_ADDF:
+			VM_OPERANDS( 2 );
 			*(float *)(opStack-1) = *(float *)(opStack-1) + *(float *)opStack;
 			opStack--;
 			goto nextInstruction;
 		case OP_SUBF:
+			VM_OPERANDS( 2 );
 			*(float *)(opStack-1) = *(float *)(opStack-1) - *(float *)opStack;
 			opStack--;
 			goto nextInstruction;
 		case OP_DIVF:
+			VM_OPERANDS( 2 );
 			*(float *)(opStack-1) = *(float *)(opStack-1) / *(float *)opStack;
 			opStack--;
 			goto nextInstruction;
 		case OP_MULF:
+			VM_OPERANDS( 2 );
 			*(float *)(opStack-1) = *(float *)(opStack-1) * *(float *)opStack;
 			opStack--;
 			goto nextInstruction;
 
 		case OP_CVIF:
+			VM_OPERANDS( 1 );
 			*(float *)opStack =  (float)*opStack;
 			goto nextInstruction;
 		case OP_CVFI:
+			VM_OPERANDS( 1 );
 			{
 				float value = *(float *)opStack;
 				// Truncate like fctiwz: saturate out-of-range values and give
@@ -959,9 +1002,11 @@ nextInstruction2:
 			}
 			goto nextInstruction;
 		case OP_SEX8:
+			VM_OPERANDS( 1 );
 			*opStack = (signed char)*opStack;
 			goto nextInstruction;
 		case OP_SEX16:
+			VM_OPERANDS( 1 );
 			*opStack = (short)*opStack;
 			goto nextInstruction;
 		}
