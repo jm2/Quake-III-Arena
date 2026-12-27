@@ -28,8 +28,8 @@ so a run ends with a full server on small maps too. Each map has to start, and
 any error but the final disconnect fails the run.
 
 `tests/real_content_equivalence.py` (issue #253) loads each map, MD3 and MD4
-model and RoQ movie with this tree's loaders and with id's 1.32c code
-(`dbe4ddb`), and fails on any difference that
+model, RoQ movie, bot chat file and image with this tree's loaders and with
+id's 1.32c code (`dbe4ddb`), and fails on any difference that
 `tests/real_content_allowlist.txt` does not allow. The baseline commit must be
 in the clone: `git fetch --depth=1 origin
 dbe4ddb10315479fc00086f08e25d968b4b43c49`, or pass `--fetch-baseline`. The
@@ -42,34 +42,48 @@ grid structures. The model harness registers each model with its LODs, and
 prints the hunk copies, frames, tags, surfaces, `R_LerpTag` across and past
 the frames, and `R_ModelBounds`. The movie harness plays each movie held at
 the end, looped twice, and on a card with 256-texel textures, one frame per
-call, and prints each frame's pixels, the sound it submits, what it draws
-and how playback ends. The current build has AddressSanitizer and
-UndefinedBehaviorSanitizer, the baseline AddressSanitizer, and a crash in
-either fails the input. On hosts retail never ran on, the baseline gets the
-few explicit fixes listed in the driver's `BASELINE_SHIMS` (a 32-bit `long`
-and signed RoQ motion offsets on LP64, and the Linux PowerPC byte-order
-header), which current also has.
+call, and prints each frame's pixels, the sound it submits, what it draws and
+how playback ends. The chat harness loads `botfiles/syn.c`, `rnd.c`,
+`match.c`, `rchat.c` and the `bots/*_t.c` chat files, prints every list, and
+runs the chat lines in `tests/real_content_botchat.txt` through synonym
+replacement and the word search, the match templates, and the game's receive
+path and reply chats, with seeded choices; a chat file expands each initial
+chat. The image harness loads each TGA, JPEG, PCX and BMP under `textures/`,
+`gfx/`, `models/`, `menu/`, `levelshots/` and `sprites/` with `R_LoadImage`
+and each tree's JPEG library, a `.jpg` also by its `.tga` name, and prints the
+size, a hash of the RGBA pixels and their alpha, or the rejection. The current
+build has AddressSanitizer and UndefinedBehaviorSanitizer, the baseline
+AddressSanitizer, and a crash in either fails the input. On hosts retail never
+ran on, the baseline gets the few explicit fixes listed in the driver's
+`BASELINE_SHIMS` (a 32-bit `long` and signed RoQ motion offsets on LP64, the
+Linux PowerPC byte-order header, and, everywhere, `memmove` for the botlib's
+`strcpy` of a string onto itself), which current also has. Retail read past
+its file buffers into the hunk, so the image harness gives the baseline's
+zeroed bytes after the end, and does not run it on grayscale JPEGs, whose
+buffer retail's `LoadJPG` overran.
 
-Other loaders (AAS, images, bot files) can be added as harnesses:
-one C file in `tests/` that includes `tests/real_content_harness.h` and runs
-as `harness [--traces N] <data directory> <qpath>...`, printing one
-`<qpath> <name>.<key> <value>` line per key and input, and a `Harness` entry in
-the driver naming the tree sources it links, the directories its headers need
-and a pattern for the pk3 entries it reads. The driver builds it against both
-trees with `REAL_CONTENT_BASELINE` set to 1 or 0. An allow-list entry gives the
-input, key, baseline and current values (`*` matches any text), how many keys
-it allows on each input, a commit or issue, and the reason.
+Other loaders (AAS) can be added as harnesses: one C file in `tests/` that
+includes `tests/real_content_harness.h` and runs as `harness [--traces N]
+<data directory> <qpath>...`, printing one `<qpath> <name>.<key> <value>` line
+per key and input, and a `Harness` entry in the driver naming the tree sources
+it links (one list, or one per tree), the directories its headers need, a
+pattern for the pk3 entries it takes and, if they read other entries such as
+included files, one for those. The driver builds it against both trees with
+`REAL_CONTENT_BASELINE` set to 1 or 0. An allow-list entry gives the input,
+key, baseline and current values (`*` matches any text), how many keys it
+allows on each input, a commit or issue, and the reason.
 
 The host jobs check the comparison itself on every PR with
-`tests/run_real_content_equivalence_tests.sh`, on the maps, models and movie
-that `tests/real_content_synthetic.py` generates. It fetches the baseline commit
-if the shallow checkout lacks it, and fails rather than skips without it. It
-needs every difference there to be allowed, and the comparison to
-fail for an unallowed difference, an entry with the wrong count or values, a
-stale entry, and a current tree with a changed trace epsilon, the q3dm17
-flare fog clamp (#284) reverted, tag-only MD3 models rejected again (#282)
-and RoQ codebooks of 2x2 entries only rejected again (#304). On the ppc32 job
-the baseline is retail's big-endian code.
+`tests/run_real_content_equivalence_tests.sh`, on the maps, models, movie, bot
+files and images that `tests/real_content_synthetic.py` generates. It fetches
+the baseline commit if the shallow checkout lacks it, and fails rather than
+skips without it. It needs every difference there to be allowed, and the
+comparison to fail for an unallowed difference, an entry with the wrong count
+or values, a stale entry, and a current tree with a changed trace epsilon, the
+q3dm17 flare fog clamp (#284) reverted, tag-only MD3 models rejected again
+(#282), RoQ codebooks of 2x2 entries only rejected again (#304), bot chat's
+word search and synonym growth as #66 left them (#294), and a TGA decoder that
+drops alpha. On the ppc32 job the baseline is retail's big-endian code.
 
 The `Real content (demo pak)` job runs both checks on the demo's `pak0.pk3`
 when the `Q3_DEMO_MIRROR` secret, a base URL, is set. It downloads

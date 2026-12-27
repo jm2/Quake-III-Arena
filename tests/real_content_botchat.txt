@@ -1,0 +1,68 @@
+# Chat lines for tests/real_content_botchat.c (#253), written for this test.
+# One per line, as a bot's console queue holds them: at most 255 characters,
+# "Name\x19: text" for chat (g_cmds.c's EC), \xHH for a byte and \\ for a
+# backslash. The game removes colors before it queues chat; a few lines keep
+# them for the string functions. A line starting with # is a comment, and an
+# empty line is an empty message.
+# chat the match templates take, with synonyms that lengthen it (#245)
+Sarge\x19: hello there
+Sarge\x19: I'm the team leader
+Visor\x19: who's the team leader
+Doom\x19: Sarge you're the leader
+Visor\x19: I am the team leader
+Grunt\x19: who is leader
+Visor\x19: Doom you are the team leader
+Visor\x19: get the rl
+Visor\x19: get quad
+Visor\x19: kill Doom now
+Visor\x19: kill Doom
+Visor\x19: return our flag
+\x19(Sarge)\x19: get the rl
+\x19[Sarge]\x19: hi
+# reply chat keys: the bot's name, an absent word, gender, a bot list
+Doom\x19: Synth you are stupid
+Doom\x19: I hate rockets
+Doom\x19: I hate you
+Doom\x19: hey dude
+Doom\x19: are you a bot
+Doom\x19: me and my rl
+# words next to their replacement, and the word search's delimiters (#294)
+Doom\x19: rl x rl
+Ana\x19: RL. I Launcher RL, rl!
+Ana\x19: rl rocket launcher rl
+Ana\x19: hi hi
+Ana\x19: hi  there
+Ana\x19: hi,,hi
+Ana\x19: hi!!
+Ana\x19: .hi
+Ana\x19: hi.
+Ana\x19: leader. leader, leader! leader
+Ana\x19: the team leader leads the leader
+Ana\x19:  the  the  the\x20
+Ana\x19: hi\x20\x20
+Ana\x19:\thi\tthere
+Ana\x19: ~hi~ there~
+# an empty message, and lines that are not chat
+Ana\x19:\x20
+
+Sarge
+hi
+ hi\x20
+,,,
+Sarge entered the game
+Visor was railed by Sarge
+I'm the team leader
+# names with punctuation, colors (which the game removes first) and Latin-1
+^1Doom^7.!\x19: hi
+[Rage]Visor\x19: rl x rl
+Mr. T, Jr.\x19: hello, Sarge.
+O'Neil-2 (afk)\x19: who's the team leader?
+Gr\xe9gory\x19: h\xe9llo I'm here
+# the bot's name past byte 127 of the reply's match string (#332)
+Doom\x19: long long long long long long long long long long long long long long long long long long long long long long long long long long long rl
+# at the 255-character limit
+Sarge\x19: abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc ab
+Sarge\x19: rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl rl
+Sarge\x19: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx I'm here
+Sarge\x19: word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word leader
+Sarge\x19: hi                                                                                                                                                                                                                                                hi

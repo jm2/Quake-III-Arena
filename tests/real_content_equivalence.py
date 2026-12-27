@@ -23,8 +23,10 @@ fetch it first with `git fetch --depth=1 origin <sha>`, or pass
 --fetch-baseline. Q3_EQUIVALENCE_BASELINE names another commit.
 
 Harness interface. A harness is one C file in tests/, registered in HARNESSES
-below with the tree sources it links, the tree directories its headers need,
-and a regular expression for the pk3 entries it takes. The driver compiles it
+below with the tree sources it links (one list, or one for each tree where
+the trees split a file), the tree directories its headers need, a regular
+expression for the pk3 entries it takes, and optionally one for further
+entries those read, such as included files. The driver compiles it
 twice with the same flags, against each tree's copy of those directories, with
 REAL_CONTENT_BASELINE defined as 1 for the baseline build and 0 for the
 current one; tests/real_content_harness.h has the shared stubs and output
@@ -41,9 +43,11 @@ exit status of a crash, and then compares only that line for the input.
 Allow-list: tests/real_content_allowlist.txt; see the comment at its top.
 
 On hosts retail never ran on, the baseline gets small explicit fixes
-(BASELINE_SHIMS): three for code that assumed a 32-bit long, on LP64 hosts,
-and one for the Linux PowerPC byte-order header, which never compiled.
-Current has the same fixes; each keeps what retail did on its own hosts.
+(BASELINE_SHIMS): for code that assumed a 32-bit long, on LP64 hosts; for
+the Linux PowerPC byte-order header, which never compiled; and, on every
+host, for strcpy calls on overlapping strings, which glibc may copy in any
+order and AddressSanitizer stops on. Current has the same fixes; each keeps
+what retail did on its own hosts.
 """
 import argparse
 import concurrent.futures
@@ -69,9 +73,14 @@ SHOW = 40
 
 
 class Harness:
-    def __init__(self, name, source, tree_sources, tree_dirs, inputs, flags=(), real_args=(), synthetic_args=()):
-        self.name, self.source, self.tree_sources, self.tree_dirs = name, source, tree_sources, tree_dirs
+    def __init__(self, name, source, tree_sources, tree_dirs, inputs, files=None, flags=(), real_args=(),
+                 synthetic_args=()):
+        self.name, self.source, self.tree_dirs = name, source, tree_dirs
+        # {'baseline': [...], 'current': [...]}, or one list for both
+        self.tree_sources = tree_sources if isinstance(tree_sources, dict) else {
+            'baseline': tree_sources, 'current': tree_sources}
         self.inputs, self.flags = re.compile(inputs), list(flags)
+        self.files = re.compile(files) if files else self.inputs
         self.real_args, self.synthetic_args = list(real_args), list(synthetic_args)
 
 
@@ -96,6 +105,38 @@ HARNESSES = [
     # the harness includes the tree's cl_cin.c, to read its decoded frames
     Harness('roq', 'tests/real_content_roq.c', ['code/game/q_shared.c'],
             ['code/client', 'code/qcommon', 'code/game', 'code/cgame', 'code/ui', 'code/renderer'], r'video/[^/]+\.roq$'),
+    # the harness includes the tree's be_ai_chat.c, to read the loaded lists;
+    # the chat files a character names are bots/<name>_t.c
+    Harness('chat', 'tests/real_content_botchat.c',
+            ['code/botlib/l_precomp.c', 'code/botlib/l_script.c', 'code/botlib/l_memory.c',
+             'code/botlib/l_libvar.c', 'code/botlib/l_log.c', 'code/game/q_shared.c'],
+            ['code/botlib', 'code/game'], r'botfiles/((syn|rnd|match|rchat)\.c|bots/[^/]+_t\.c)$',
+            # retail's chat loaders put each list's structures after strings
+            # of any length, misaligned in both trees, and x86 and PowerPC
+            # load them anyway; UBSan's alignment check would stop every file
+            files=r'botfiles/.+\.[ch]$', flags=['-DBOTLIB', '-fno-sanitize=alignment'],
+            real_args=['--corpus', os.path.join(TESTS, 'real_content_botchat.txt')],
+            synthetic_args=['--corpus', os.path.join(TESTS, 'real_content_botchat.txt')]),
+    # retail's tr_image.c held the decoders that current splits out, and each
+    # tree links the JPEG library as its build did (code/unix/Makefile, CMake)
+    Harness('image', 'tests/real_content_image.c', {
+        'baseline': ['code/renderer/tr_image.c', 'code/game/q_shared.c'] + [
+            'code/jpeg-6/%s.c' % name for name in (
+                'jcapimin jchuff jcinit jccoefct jccolor jfdctflt jcdctmgr jcphuff jcmainct jcmarker jcmaster '
+                'jcomapi jcparam jcprepct jcsample jdapimin jdapistd jdatasrc jdcoefct jdcolor jddctmgr jdhuff '
+                'jdinput jdmainct jdmarker jdmaster jdpostct jdsample jdtrans jerror jidctflt jmemmgr jmemnobs '
+                'jutils').split()],
+        'current': ['code/renderer/tr_image.c', 'code/renderer/tr_image_bmp.c', 'code/renderer/tr_image_jpeg.c',
+                    'code/renderer/tr_image_pcx.c', 'code/renderer/tr_image_tga.c', 'code/game/q_shared.c'] + [
+            'code/jpeg-6/%s.c' % name for name in (
+                'jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcomapi '
+                'jcparam jcphuff jcprepct jcsample jctrans jdapimin jdapistd jdatadst jdatasrc jdcoefct jdcolor '
+                'jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster jdmerge jdphuff jdpostct jdsample jdtrans '
+                'jerror jfdctflt jfdctfst jfdctint jidctflt jidctfst jidctint jidctred jmemmgr jmemnobs jquant1 '
+                'jquant2 jutils').split()]},
+            ['code/renderer', 'code/jpeg-6', 'code/qcommon', 'code/game', 'code/cgame', 'code/ui'],
+            r'(textures|gfx|models|menu|levelshots|sprites)/.+\.(tga|jpg|pcx|bmp)$',
+            flags=['-include', os.path.join(TESTS, 'renderer_image_gl_stub.h')]),
 ]
 HARNESS_FILES = ['tests/real_content_harness.h', 'tests/renderer_image_gl_stub.h']
 
@@ -115,6 +156,23 @@ BASELINE_SHIMS = [
      '\ty  = number;\n\ti  = * ( long * ) &y;',
      '\tint i;\n\tfloat x, y;\n\tconst float f = 1.5F;\n\n\tx = number * 0.5F;\n'
      '\ty  = number;\n\ti  = * ( int * ) &y;', "SquareRootFloat, for capsule traces, reads a float's 32 bits"),
+    # LoadBMP reads its header as longs into longs: 32 bits on retail's hosts
+    ('lp64', 'code/renderer/tr_image.c', '\nBMP LOADING\n\n=========================================================\n*/\n',
+     '\nBMP LOADING\n\n=========================================================\n*/\n#define long int\n',
+     "LoadBMP's header fields and reads must be 32 bits, or it rejects every BMP with a data size"),
+    ('lp64', 'code/renderer/tr_image.c', '/*\n=================================================================\n\nPCX LOADING\n',
+     '#undef long\n/*\n=================================================================\n\nPCX LOADING\n',
+     'the end of the 32-bit longs for LoadBMP'),
+    # strcpy of a string onto itself one byte down: retail's C libraries
+    # copied forward, as memmove does; glibc's strcpy need not, and ASan stops
+    ('all', 'code/botlib/l_script.c', "\tif (*string == '\\\"')\n\t{\n\t\tstrcpy(string, string+1);",
+     "\tif (*string == '\\\"')\n\t{\n\t\tmemmove(string, string+1, strlen(string+1)+1);",
+     'StripDoubleQuotes moves a string onto itself, which ASan stops on'),
+    ('all', 'code/botlib/l_script.c', "\tif (*string == '\\'')\n\t{\n\t\tstrcpy(string, string+1);",
+     "\tif (*string == '\\'')\n\t{\n\t\tmemmove(string, string+1, strlen(string+1)+1);",
+     'StripSingleQuotes moves a string onto itself, which ASan stops on'),
+    ('all', 'code/botlib/l_precomp.c', '\t\t\tstrcpy(ptr, ptr+1);', '\t\t\tmemmove(ptr, ptr+1, strlen(ptr+1)+1);',
+     'PC_ConvertPath moves a path onto itself, which ASan stops on'),
     # retail's big-endian builds were the Mac ones, which define it this way
     ('linux-ppc', 'code/game/q_shared.h', 'inline static float LittleFloat (const float *l) { return FloatSwap(l); }\n#endif',
      'inline static float LittleFloat (const float l) { return FloatSwap(&l); }\n#endif',
@@ -145,7 +203,7 @@ def target_hosts():
     """Which BASELINE_SHIMS hosts the compiler targets."""
     macros = set(subprocess.run(compiler() + ['-dM', '-E', '-x', 'c', os.devnull], stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, text=True).stdout.split())
-    hosts = set()
+    hosts = {'all'}
     if '__LP64__' in macros:
         hosts.add('lp64')
     if '__linux__' in macros and macros & {'__powerpc__', '__ppc__', '__PPC__'}:
@@ -161,13 +219,14 @@ def pak_order(paks):
 
 
 def extract(paks, harnesses, data):
-    """Extract every entry a harness takes, the last pak's copy of each; returns {qpath: pak}."""
+    """Extract every entry a harness takes or reads, the last pak's copy of each; returns the
+    inputs, {qpath: pak}."""
     winners = {}
     for pak in pak_order(paks):
         with zipfile.ZipFile(pak) as archive:
             for info in archive.infolist():
                 name = info.filename.replace('\\', '/').lower()
-                if name.endswith('/') or not any(h.inputs.match(name) for h in harnesses):
+                if name.endswith('/') or not any(h.files.match(name) or h.inputs.match(name) for h in harnesses):
                     continue
                 if name.startswith('/') or '..' in name.split('/'):
                     fail('unsafe entry %s in %s' % (info.filename, pak))
@@ -177,7 +236,7 @@ def extract(paks, harnesses, data):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with zipfile.ZipFile(pak) as archive, archive.open(entry) as source, open(path, 'wb') as out:
             shutil.copyfileobj(source, out)
-    return {name: pak for name, (pak, _) in winners.items()}
+    return {name: pak for name, (pak, _) in winners.items() if any(h.inputs.match(name) for h in harnesses)}
 
 
 def select_maps(inputs):
@@ -256,7 +315,7 @@ def build(harness, tree, kind, out_dir, cache):
         '-DREAL_CONTENT_BASELINE=%d' % (kind == 'baseline')] + [
         '-I' + os.path.join(tree, path) for path in harness.tree_dirs]
     key = hashlib.sha256()
-    key.update(repr((compiler(), flags, kind, harness.name)).encode())
+    key.update(repr((compiler(), flags, kind, harness.name, harness.tree_sources[kind])).encode())
     key.update(tree_digest(tree, harness.tree_dirs).encode())
     for path in [harness.source] + HARNESS_FILES:
         with open(os.path.join(ROOT, path), 'rb') as data:
@@ -269,7 +328,7 @@ def build(harness, tree, kind, out_dir, cache):
     work = os.path.join(out_dir, tag)
     os.makedirs(work, exist_ok=True)
     objects = []
-    for source in harness.tree_sources:
+    for source in harness.tree_sources[kind]:
         obj = os.path.join(work, source.replace('/', '_') + '.o')
         result = subprocess.run(compiler() + flags + ['-c', os.path.join(tree, source), '-o', obj],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
