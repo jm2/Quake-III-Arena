@@ -258,7 +258,7 @@ The paused September queue. Resume only after B1–B4, and fix false positives a
 - [x] [#44 — Validate MD3 and MD4 layout before allocation, copy, or endian swap](https://github.com/jm2/Quake-III-Arena/issues/44) — **high**; MD3/MD4: retail and missionpack acceptance.
 - [ ] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP host criteria verified, and retail maps load on a G4; a map too big for a small `com_hunkMegs` is refused under ClassicMac; no renderer preflight: draft PR #597 tests the `ERR_DROP` recovery instead, and found #599.
 - [ ] [#599 — A world load that runs out of hunk leaves its patch grids and a decoded texture in the zone](https://github.com/jm2/Quake-III-Arena/issues/599) — **low**; a world load that runs out of hunk leaks about 4 KB of renderer zone per try, as 1.32c did; draft PR #601, stacked on #597, frees it; needs a Retro68 cross-build.
-- [ ] [#605 — Bot chat loaders pack random strings and initial chats misaligned](https://github.com/jm2/Quake-III-Arena/issues/605) — **low**; `BotLoadRandomStrings` and `BotLoadInitialChat` place structures after strings of any length, as 1.32c did; UBSan reports it in draft PR #603's chat harness, which skips the alignment check for now; nothing seen to fail on a G4.
+- [ ] [#605 — Bot chat loaders pack random strings and initial chats misaligned](https://github.com/jm2/Quake-III-Arena/issues/605) — **low**; `BotLoadRandomStrings` and `BotLoadInitialChat` place structures after strings of any length, as 1.32c did; UBSan reports it in draft PR #603's chat harness, which skips the alignment check for now; nothing seen to fail on a G4; draft PR #606 aligns them; needs a Retro68 cross-build.
 - [x] [#46 — Enforce fixed limits and ownership in shader, skin, and font parsers](https://github.com/jm2/Quake-III-Arena/issues/46) — **high**; shader/skin/font: derived rendering conversions.
 - [x] [#47 — Validate AAS lumps and graph indexes before enabling bot world](https://github.com/jm2/Quake-III-Arena/issues/47) — **high**; AAS: validate the whole file before loaded.
 - [x] [#48 — Bound bot preprocessor, token, and path operations](https://github.com/jm2/Quake-III-Arena/issues/48) — **high**; bot parser: work and recursion limits.
@@ -322,7 +322,7 @@ Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). Every entry 
 - Then on the G4: sound (#5), a harmless parameters file (#261) and the benchmark
   (#28).
 - Packaging runs on other machines: macOS (#225) and Windows (#50).
-- Retro68 cross-builds of the engine drafts: #596, #601 and #602.
+- Retro68 cross-builds of the engine drafts: #596, #601, #602 and #606.
 - Pushes this session's token can't make, because they change workflows: #505's
   update, and #598's CI job.
 - Decisions: the demo license, a mirror and a pak checksum for the content checks

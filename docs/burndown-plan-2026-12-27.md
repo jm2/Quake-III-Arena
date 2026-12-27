@@ -34,8 +34,8 @@ Found along the way:
 - Two of botlib's chat loaders, in both trees, place structures straight after
   strings of any length, so they are misaligned: undefined behavior, which
   UBSan reports in the chat harness (#603 builds that harness without the
-  alignment check). Filed as #605; PR #187 addressed part of it and was
-  closed unmerged.
+  alignment check). Filed as #605, and draft PR #606 aligns them. PR #187
+  addressed part of it and was closed unmerged.
 
 ## Summary
 
