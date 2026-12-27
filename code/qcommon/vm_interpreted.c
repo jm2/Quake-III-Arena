@@ -229,9 +229,14 @@ qboolean VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 
 /* Address masking is part of the legacy VM ABI, but a complete access must
  * fit after masking. Subtraction avoids wrapping the end of the range. */
-static qboolean VM_DataRange( vm_t *vm, unsigned int offset, unsigned int length ) {
-	unsigned int size = (unsigned int)vm->dataMask + 1;
+static qboolean VM_DataRange( unsigned int size, unsigned int offset, unsigned int length ) {
 	return offset <= size && length <= size - offset;
+}
+
+/* The offsets below this one start an access of the given length that fits:
+ * for a fixed length, VM_DataRange is then a single compare. */
+static unsigned int VM_DataEnd( unsigned int size, unsigned int length ) {
+	return size >= length ? size - length + 1 : 0;
 }
 
 /* Return addresses live in writable VM data. Require an instruction boundary,
@@ -286,6 +291,7 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 	int		*codeImage;
 	int		v1;
 	int		dataMask;
+	unsigned int	dataSize, dataEnd2, dataEnd4;
 	int		stackFloor;
 	const byte	*instructionStarts;
 	int		codeLength;
@@ -336,6 +342,9 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 	image = vm->dataBase;
 	codeImage = (int *)vm->codeBase;
 	dataMask = vm->dataMask;
+	dataSize = (unsigned int)dataMask + 1;
+	dataEnd2 = VM_DataEnd( dataSize, 2 );
+	dataEnd4 = VM_DataEnd( dataSize, 4 );
 	instructionStarts = vm->instructionStarts;
 	codeLength = vm->codeLength;
 	
@@ -420,7 +429,7 @@ nextInstruction2:
 		case OP_LOAD4:
 			VM_OPERANDS( 1 );
 			v1 = r0 & dataMask;
-			if ( !VM_DataRange( vm, v1, 4 ) ) {
+			if ( (unsigned int)v1 >= dataEnd4 ) {
 				VM_INTERPRETER_ERROR( "VM LOAD4 out of range" );
 			}
 			// Native byte order matches the initialized data image. memcpy
@@ -433,7 +442,7 @@ nextInstruction2:
 			{
 				unsigned short value;
 				v1 = r0 & dataMask;
-				if ( !VM_DataRange( vm, v1, 2 ) ) {
+				if ( (unsigned int)v1 >= dataEnd2 ) {
 					VM_INTERPRETER_ERROR( "VM LOAD2 out of range" );
 				}
 				memcpy( &value, image + v1, 2 );
@@ -449,7 +458,7 @@ nextInstruction2:
 			VM_OPERANDS( 2 );
 			// Preserve legacy store-address alignment as well as masking.
 			v1 = r1 & (dataMask & ~3);
-			if ( !VM_DataRange( vm, v1, 4 ) ) {
+			if ( (unsigned int)v1 >= dataEnd4 ) {
 				VM_INTERPRETER_ERROR( "VM STORE4 out of range" );
 			}
 			*(int *)&image[v1] = r0;
@@ -458,7 +467,7 @@ nextInstruction2:
 		case OP_STORE2:
 			VM_OPERANDS( 2 );
 			v1 = r1 & (dataMask & ~1);
-			if ( !VM_DataRange( vm, v1, 2 ) ) {
+			if ( (unsigned int)v1 >= dataEnd2 ) {
 				VM_INTERPRETER_ERROR( "VM STORE2 out of range" );
 			}
 			*(short *)&image[v1] = r0;
@@ -474,7 +483,7 @@ nextInstruction2:
 			VM_OPERANDS( 1 );
 			// Unlike general data addresses, stack arguments must not wrap.
 			v1 = codeImage[programCounter];
-			if ( (v1 & 3) || !VM_DataRange( vm, programStack + v1, 4 ) ) {
+			if ( (v1 & 3) || (unsigned int)(programStack + v1) >= dataEnd4 ) {
 				VM_INTERPRETER_ERROR( "VM ARG out of range or unaligned" );
 			}
 			*(int *)&image[programStack + v1] = r0;
@@ -487,8 +496,8 @@ nextInstruction2:
 			{
 				int count = r2;
 				int source = r0 & dataMask, dest = r1 & dataMask;
-				if ( count < 0 || !VM_DataRange( vm, source, count ) ||
-				     !VM_DataRange( vm, dest, count ) ) {
+				if ( count < 0 || !VM_DataRange( dataSize, source, count ) ||
+				     !VM_DataRange( dataSize, dest, count ) ) {
 					VM_INTERPRETER_ERROR( "VM BLOCK_COPY out of range" );
 				}
 				if ( (source | dest | count) & 3 ) {
