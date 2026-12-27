@@ -59,3 +59,15 @@ models/synth/version14.md3 model.console.000 "[2] R_LoadMD3: models/synth/versio
 models/synth/skeleton.md4 model.md4.boneNames 1677721600 100 any #79,#44 Retail left ofsBoneNames unswapped on big-endian hosts.
 models/synth/skeleton.md4 model.md4.lod.0 "surfaces 0 ofsSurfaces 201326592 ofsEnd 201326592" "surfaces 0 ofsSurfaces 12 ofsEnd 12" any #79,#44 Retail left the LOD header unswapped on big-endian hosts.
 models/synth/skeleton.md4 model.md4.bytes 648:1d991c62128d1752 648:ef854e26f68ce21a any #79,#44 The hunk copy differs by exactly the two entries above on big-endian hosts.
+
+# Retail counted a movie's last chunk as read before it read it, so it never
+# decoded it; current decodes the final payload (#70). The synthetic movie
+# ends with a frame: each held playback has one more frame key, and each
+# playback's end counts one more frame (twice when looping).
+video/synth_movie.roq roq.*.frame.5 - * 2 #70,#41 Retail never decoded a movie's last chunk, here a frame; current does.
+video/synth_movie.roq roq.*.end "*frames 4 *" "*frames 5 *" 3 #70,#41 Each playback ends one frame later, with the last chunk decoded.
+# On a card with textures of 256 texels, retail warned that it would draw a
+# 512x256 movie averaged; current resamples to the card's power-of-two size
+# without the message (#71). The frames it draws are the same.
+video/synth_movie.roq roq.small.console.run.000 "HACK: approxmimating cinematic for Rage Pro or Voodoo" - 1 #71,#41 The small-texture warning is gone; the drawn frames are unchanged.
+video/synth_movie.roq roq.small.console.run.lines 1 0 1 #71,#41 The small-texture warning is gone; the drawn frames are unchanged.

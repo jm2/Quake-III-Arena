@@ -19,7 +19,8 @@ later pak replaces an earlier one in the engine.
 
 pak1 also has models as q3data writes them: an MD3 with both LOD files, a
 tag-only weapon hand with cleared bounds (#244), a one-frame head, an MD4 and
-a wrong-version MD3.
+a wrong-version MD3; and a RoQ movie as id's encoder writes them, with a
+codebook of 2x2 entries only (#247) and a frame as its last chunk.
 
     python3 tests/real_content_synthetic.py <directory>   # writes pak0.pk3, pak1.pk3
 """
@@ -523,6 +524,119 @@ def models(seed=7):
     return content
 
 
+# ---- RoQ cinematics
+
+ROQ_SIGNATURE, ROQ_QUAD_INFO, ROQ_CODEBOOK, ROQ_QUAD_VQ = 0x1084, 0x1001, 0x1002, 0x1011
+ZA_SOUND_MONO, ZA_SOUND_STEREO = 0x1020, 0x1021
+
+
+def roq_chunk(kind, data, arg=0):
+    return struct.pack('<HIH', kind, len(data), arg) + data
+
+
+def roq_codebook(random, two, four, arg=None):
+    """2x2 entries (four Y, then U and V) and 4x4 entries (four 2x2 indexes)."""
+    data = random.bytes(two * 6) + bytes(random.next() % two for _ in range(four * 4))
+    if arg is None:
+        arg = ((two & 255) << 8) | (four & 255)
+    return roq_chunk(ROQ_CODEBOOK, data, arg)
+
+
+def roq_frame(random, width, height, plan, offset=(0, 0)):
+    """A VQ frame: for each 8x8 block in the decoder's order (16x16 blocks in
+    rows, their four 8x8 blocks, each followed by its four 4x4 blocks), plan
+    picks skip, motion, vq or split, and a split picks for each 4x4 block. The
+    2-bit codes go eight to a little-endian word, read just before the
+    arguments of its first code. Motion vectors stay inside the frame."""
+    xoff, yoff = offset
+    codes = []
+
+    def motion(x, y, size):
+        mx = max(-x, min(width - size - x, random.next() % 7 - 3))
+        my = max(-y, min(height - size - y, random.next() % 7 - 3))
+        return [((8 - xoff - mx) << 4) | (8 - yoff - my)]
+
+    for y16 in range(0, height, 16):
+        for x16 in range(0, width, 16):
+            for dx, dy in ((0, 0), (8, 0), (0, 8), (8, 8)):
+                x, y = x16 + dx, y16 + dy
+                kind = plan(random, 8)
+                if kind == 'split':
+                    codes.append((3, []))
+                    for cx, cy in ((0, 0), (4, 0), (0, 4), (4, 4)):
+                        child = plan(random, 4)
+                        if child == 'skip':
+                            codes.append((0, []))
+                        elif child == 'motion':
+                            codes.append((1, motion(x + cx, y + cy, 4)))
+                        elif child == 'vq':
+                            codes.append((2, [random.next() & 255]))
+                        else:
+                            codes.append((3, [random.next() & 255 for _ in range(4)]))
+                elif kind == 'skip':
+                    codes.append((0, []))
+                elif kind == 'motion':
+                    codes.append((1, motion(x, y, 8)))
+                else:
+                    codes.append((2, [random.next() & 255]))
+    data = bytearray()
+    for i, (_, arguments) in enumerate(codes):
+        if i % 8 == 0:
+            word = 0
+            for j, (code, _) in enumerate(codes[i:i + 8]):
+                word |= code << (14 - 2 * j)
+            data += struct.pack('<H', word)
+        data += bytes(arguments)
+    return roq_chunk(ROQ_QUAD_VQ, bytes(data), ((xoff & 255) << 8) | (yoff & 255))
+
+
+def chooser(weights):
+    """A plan: a block kind drawn from {kind: weight}; 4x4 blocks never split
+    further, so a split there is four 2x2 entries."""
+    kinds = sorted(weights)
+    total = sum(weights.values())
+
+    def plan(random, size):
+        pick = random.next() % total
+        for kind in kinds:
+            if pick < weights[kind]:
+                return '2x2' if kind == 'split' and size == 4 else kind
+            pick -= weights[kind]
+    return plan
+
+
+def roq_movie(seed=11, width=512, height=256):
+    """A 512x256 movie laid out as id's encoder writes them: sound before the
+    info chunk and the first frame, codebooks between frames, mono and stereo
+    sound, motion with and without a mean offset, and a codebook of 2x2
+    entries only with argument 0 (#247: retail idlogo.RoQ has one), after
+    which frames use only 2x2 entries and motion, as retail's do. The first
+    chunk has the info chunk's 8 bytes, since retail's end-of-file count
+    depends on it; it ends with a frame, which retail never decoded (it
+    counted the last chunk as read before reading it)."""
+    random = Random(seed)
+    first = chooser({'vq': 6, 'split': 2})
+    mixed = chooser({'skip': 2, 'motion': 3, 'vq': 2, 'split': 3})
+    after_2x2_only = chooser({'skip': 2, 'motion': 3, 'split': 3})
+    chunks = [
+        roq_chunk(ZA_SOUND_STEREO, random.bytes(8), 0x1020),
+        roq_chunk(ROQ_QUAD_INFO, struct.pack('<4H', width, height, 8, 4)),
+        roq_chunk(ZA_SOUND_STEREO, random.bytes(64), 0x2010),
+        roq_codebook(random, 256, 256, arg=0),
+        roq_frame(random, width, height, first),
+        roq_chunk(ZA_SOUND_MONO, random.bytes(100), 0x0400),
+        roq_frame(random, width, height, mixed),
+        roq_codebook(random, 16, 32),
+        roq_frame(random, width, height, chooser({'motion': 3, 'vq': 2, 'split': 2}), offset=(1, -1)),
+        roq_chunk(ZA_SOUND_STEREO, random.bytes(200), 0x3344),
+        roq_chunk(ROQ_CODEBOOK, random.bytes(256 * 6), 0),
+        roq_frame(random, width, height, after_2x2_only),
+        roq_chunk(ZA_SOUND_MONO, random.bytes(50), 0x7f00),
+        roq_frame(random, width, height, after_2x2_only, offset=(-2, 2)),
+    ]
+    return struct.pack('<HIH', ROQ_SIGNATURE, 0xffffffff, 30) + b''.join(chunks)
+
+
 def write_paks(directory):
     """pak0.pk3 and pak1.pk3; returns the qpaths of the maps that should win."""
     os.makedirs(directory, exist_ok=True)
@@ -546,6 +660,7 @@ def write_paks(directory):
         pak.writestr('maps/synth_onelightmap.bsp', maps['maps/synth_onelightmap.bsp'])
         for qpath, data in sorted(models().items()):
             pak.writestr(qpath, data)
+        pak.writestr('video/synth_movie.roq', roq_movie())
     return sorted(maps) + ['maps/synth_version45.bsp']
 
 
