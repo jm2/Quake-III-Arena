@@ -71,3 +71,14 @@ video/synth_movie.roq roq.*.end "*frames 4 *" "*frames 5 *" 3 #70,#41 Each playb
 # without the message (#71). The frames it draws are the same.
 video/synth_movie.roq roq.small.console.run.000 "HACK: approxmimating cinematic for Rage Pro or Voodoo" - 1 #71,#41 The small-texture warning is gone; the drawn frames are unchanged.
 video/synth_movie.roq roq.small.console.run.lines 1 0 1 #71,#41 The small-texture warning is gone; the drawn frames are unchanged.
+
+# Retail's native synonym replacement had no bound and grew a 256-byte message
+# past its end (here into the harness's spare buffer, which the harness
+# reports by length); since #294 current lengthens it only while the result
+# fits, and stops at the first replacement that does not. The harness takes
+# a received line that ran past the message no further, so only current
+# matches and replies to it.
+botfiles/syn.c chat.*.syn.* "past the message: *" * any #294,#245 Retail grew the message past its 256 bytes; current stops at the first replacement that does not fit.
+botfiles/rchat.c chat.*.received "past the message: *" * any #294,#245 Retail grew the received line past its 256 bytes; current stops at the first replacement that does not fit.
+botfiles/rchat.c chat.*.command "not run: the received line ran past the message" * any #294,#245 Only current matches a line that retail grew past the message.
+botfiles/rchat.c chat.*.reply "not run: the received line ran past the message" * any #294,#245 Only current replies to a line that retail grew past the message.

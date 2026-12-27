@@ -19,8 +19,11 @@ later pak replaces an earlier one in the engine.
 
 pak1 also has models as q3data writes them: an MD3 with both LOD files, a
 tag-only weapon hand with cleared bounds (#244), a one-frame head, an MD4 and
-a wrong-version MD3; and a RoQ movie as id's encoder writes them, with a
-codebook of 2x2 entries only (#247) and a frame as its last chunk.
+a wrong-version MD3; a RoQ movie as id's encoder writes them, with a
+codebook of 2x2 entries only (#247) and a frame as its last chunk; and bot
+files in the botlib's syntax, written for this test, with synonyms that
+lengthen chat (#245), an include behind a doubled separator, and a chat file
+both builds reject.
 
     python3 tests/real_content_synthetic.py <directory>   # writes pak0.pk3, pak1.pk3
 """
@@ -637,6 +640,169 @@ def roq_movie(seed=11, width=512, height=256):
     return struct.pack('<HIH', ROQ_SIGNATURE, 0xffffffff, 30) + b''.join(chunks)
 
 
+# ---- bot chat files, in the syntax of the botlib's loaders (written for this
+# test). syn.c lengthens words as #245's retail lines needed (I'm, who's, rl);
+# a chat file includes a file through a doubled separator (PC_ConvertPath).
+
+BOTFILES = {
+    'botfiles/syn.h': '''
+#define CONTEXT_ALL\t\t\t0xFFFFFFFF
+#define CONTEXT_NORMAL\t\t\t1
+#define CONTEXT_NEARBYITEM\t\t2
+#define CONTEXT_CTFREDTEAM\t\t4
+#define CONTEXT_REPLY\t\t\t16
+#define CONTEXT_NAMES\t\t\t1024
+''',
+    'botfiles/match.h': '''
+#define EC "\\x19"
+#define MTCONTEXT_MISC 2
+#define MTCONTEXT_REPLYCHAT 128
+#define MTCONTEXT_CTF 256
+#define MSG_STARTTEAMLEADERSHIP 8
+#define MSG_WHOISTEAMLAEDER 10
+#define MSG_GETITEM 24
+#define MSG_KILL 25
+#define MSG_RETURNFLAG 27
+#define MSG_CHATALL 200
+#define MSG_CHATTEAM 201
+#define MSG_CHATTELL 202
+#define ST_I 128
+#define ST_TEAM 32768
+#define NETNAME 0
+#define FLAG 1
+#define MESSAGE 2
+#define ITEM 3
+#define TEAMMATE 4
+#define ENEMY 4
+''',
+    'botfiles/syn.c': '''// synonyms: the first of each list replaces the others
+#include "syn.h"
+
+CONTEXT_NORMAL
+{
+\t[("I am", 1), ("I'm", 0), ("im", 0)]
+\t[("who is", 1), ("who's", 0)]
+\t[("you are", 1), ("you're", 0), ("youre", 0)]
+\t[("hello", 2), ("hi", 1), ("hey", 0.5)]
+\t[("team leader", 1), ("leader", 0)]
+\tCONTEXT_NEARBYITEM
+\t{
+\t\t[("Rocket Launcher", 1), ("rl", 0), ("rocket", 0), ("launcher", 0)]
+\t\t[("Quad Damage", 1), ("quad", 0)]
+\t}
+}
+CONTEXT_CTFREDTEAM
+{
+\t[("red flag", 1), ("our flag", 0)]
+}
+CONTEXT_NAMES
+{
+\t[("Sarge", 1), ("sarg", 0)]
+}
+CONTEXT_REPLY
+{
+\t[("you", 1), ("me", 0)]
+\t[("your", 1), ("my", 0)]
+}
+''',
+    'botfiles/rnd.c': '''// random strings, one of which a chat line names
+greeting = {
+\t"hello";
+\t"hi there";
+\t"good ", daytime;
+}
+daytime = { "day"; "evening"; }
+curse = { "darn"; "blast"; "rats"; }
+''',
+    'botfiles/match.c': '''#include "match.h"
+
+MTCONTEXT_REPLYCHAT
+{
+\tEC"(", NETNAME, ")"EC": ", MESSAGE = (MSG_CHATTEAM, ST_TEAM);
+\tEC"[", NETNAME, "]"EC": ", MESSAGE = (MSG_CHATTELL, 0);
+\tNETNAME, EC": ", MESSAGE = (MSG_CHATALL, 0);
+}
+MTCONTEXT_MISC
+{
+\tNETNAME, EC": I am the team leader" = (MSG_STARTTEAMLEADERSHIP, ST_I);
+\tNETNAME, EC": who is the team leader" | EC": who is leader" = (MSG_WHOISTEAMLAEDER, 0);
+\tNETNAME, EC": ", TEAMMATE, " you are the team leader" = (MSG_STARTTEAMLEADERSHIP, 0);
+\tNETNAME, EC": get the " | EC": get ", ITEM = (MSG_GETITEM, 0);
+\tNETNAME, EC": kill ", ENEMY, " now" | "" = (MSG_KILL, 0);
+}
+MTCONTEXT_CTF
+{
+\tNETNAME, EC": return the " | EC": return ", FLAG = (MSG_RETURNFLAG, 0);
+}
+''',
+    'botfiles/rchat.c': '''// reply chats: [keys] = priority { replies }; 7 is the sender, 6 the bot
+["hello", "hi"] = 5
+{
+\t"hello ", 7, "!";
+\tgreeting, " to you";
+\t"hi";
+}
+[&"leader", "team", "lead"] = 6
+{
+\t"nobody leads me, ", 7;
+\t"lead on";
+}
+[name, "stupid"] = 8
+{
+\t"I am not stupid, ", 7;
+}
+[male, "dude"] = 3 { "yes dude"; }
+[female, "dude"] = 3 { "never"; }
+[("I hate ", 0), !"you"] = 7
+{
+\t"why do you hate ", 0, "?";
+\t"I like ", 0, ", ", curse;
+}
+[<"Synth", "Sarge">, "bot"] = 2 { "I am no bot"; }
+["rocket launcher", "quad damage"] = 4 { "you wish"; "mine, ", 6; }
+''',
+    'botfiles/synth/teamplay.h': '''type "team_leader"
+{
+\t"I lead, follow me";
+\t"follow ", 0;
+}
+''',
+    'botfiles/bots/synth_t.c': '''// chat lines: 0 to 7 are the caller's variables, names are random strings
+#include "syn.h"
+
+chat "synth"
+{
+\t#include "synth//teamplay.h"
+\ttype "game_enter"
+\t{
+\t\t"hello ", 0, "!";
+\t\tgreeting, ", ", 0;
+\t\t"hi all, I'm here";
+\t}
+\ttype "death_rail"
+\t{
+\t\t"nice shot, ", 0;
+\t\t"I'm dead, ", curse, "!~";
+\t}
+\ttype "kill_quad" { "the quad helps, ", 3; }
+}
+chat "other"
+{
+\ttype "game_enter" { "another bot is here with ", 2; }
+}
+''',
+    # a chat file both builds reject: a message without its semicolon
+    'botfiles/bots/broken_t.c': '''chat "broken"
+{
+\ttype "game_enter"
+\t{
+\t\t"no semicolon"
+\t}
+}
+''',
+}
+
+
 def write_paks(directory):
     """pak0.pk3 and pak1.pk3; returns the qpaths of the maps that should win."""
     os.makedirs(directory, exist_ok=True)
@@ -661,6 +827,8 @@ def write_paks(directory):
         for qpath, data in sorted(models().items()):
             pak.writestr(qpath, data)
         pak.writestr('video/synth_movie.roq', roq_movie())
+        for qpath, text in sorted(BOTFILES.items()):
+            pak.writestr(qpath, text.lstrip('\n').encode())
     return sorted(maps) + ['maps/synth_version45.bsp']
 
 
