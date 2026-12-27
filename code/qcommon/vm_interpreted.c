@@ -164,8 +164,8 @@ qboolean VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 
 	// Validate the entire instruction stream before writing either table.
 	// VM_Create has already validated the header, and the decoded code's
-	// int per byte; its instruction start map needs a bit per byte more.
-	if ( vm->codeLength > (INT_MAX - 31) / (int)(sizeof(int) + 1) ) {
+	// int per byte; one more int and a bit per byte for the map follow.
+	if ( vm->codeLength >= (INT_MAX - 31) / (int)(sizeof(int) + 1) ) {
 		return qfalse;
 	}
 	mapLength = (vm->codeLength + 7) / 8;
@@ -193,11 +193,11 @@ qboolean VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 
 	// q3asm may pad the code section after the declared instructions.
 	// Preserve that layout while ensuring every decoded operand is in range.
-	// The map of instruction starts shares the allocation (and the hunk's
-	// lifetime) of the decoded code.
-	vm->codeBase = Hunk_Alloc( vm->codeLength * sizeof(int) + mapLength, h_high );
+	// One slot past the code, and the map of instruction starts, share the
+	// allocation (and the hunk's lifetime) of the decoded code.
+	vm->codeBase = Hunk_Alloc( (vm->codeLength + 1) * sizeof(int) + mapLength, h_high );
 	codeBase = (int *)vm->codeBase;
-	vm->instructionStarts = (byte *)(codeBase + vm->codeLength);
+	vm->instructionStarts = (byte *)(codeBase + vm->codeLength + 1);
 	pc = 0;
 	for ( instruction = 0; instruction < header->instructionCount; instruction++ ) {
 		vm->instructionPointers[instruction] = pc;
@@ -212,6 +212,9 @@ qboolean VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 		}
 		pc += operandSize;
 	}
+	// Execution falling off the last instruction stops here, in q3asm's
+	// padding or one past the code, so the interpreter needs no pc check.
+	codeBase[pc] = OP_UNDEF;
 
 	// Translate branches only after every instruction's offset is available.
 	for ( instruction = 0; instruction < header->instructionCount; instruction++ ) {
@@ -239,10 +242,11 @@ static qboolean VM_ValidReturnAddress( const byte *instructionStarts, int codeLe
 }
 
 /* Operands required before executing each opcode. Positive stack growth is
- * limited separately for CONST, LOCAL, and PUSH; CALL replaces its target. */
+ * limited separately for CONST, LOCAL, and PUSH; CALL replaces its target.
+ * OP_UNDEF, past the last instruction, needs none: it reports the pc. */
 static int VM_RequiredOperands( int op ) {
 	switch ( op ) {
-	case OP_IGNORE: case OP_BREAK: case OP_ENTER:
+	case OP_UNDEF: case OP_IGNORE: case OP_BREAK: case OP_ENTER:
 	case OP_CONST: case OP_LOCAL: case OP_PUSH:
 		return 0;
 	case OP_LEAVE: case OP_CALL: case OP_POP: case OP_JUMP:
@@ -380,13 +384,10 @@ nextInstruction:
 		r0 = ((int *)opStack)[0];
 		r1 = ((int *)opStack)[-1];
 nextInstruction2:
-		if ( (unsigned int)programCounter >= (unsigned int)vm->codeLength ) {
-			VM_INTERPRETER_ERROR( "VM pc out of range" );
-		}
+		// Preparation accepted only valid opcodes, and every jump, call and
+		// return is checked to land on an instruction: nothing else but the
+		// OP_UNDEF after the last instruction can be fetched.
 		opcode = codeImage[programCounter++];
-		if ( opcode < OP_IGNORE || opcode > OP_CVFI ) {
-			VM_INTERPRETER_ERROR( "Bad VM instruction" );
-		}
 		if ( opStack - (stack + 1) < VM_RequiredOperands( opcode ) ) {
 			VM_INTERPRETER_ERROR( "VM operand stack underflow" );
 		}
@@ -402,6 +403,9 @@ nextInstruction2:
 #endif
 
 		switch ( opcode ) {
+		default:
+			VM_INTERPRETER_ERROR( programCounter > codeLength ?
+			                      "VM pc out of range" : "Bad VM instruction" );
 		case OP_IGNORE:
 			goto nextInstruction2;
 		case OP_BREAK:
