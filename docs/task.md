@@ -51,8 +51,9 @@ and its evidence links, is archived unchanged in
   Mac OS 9.2.2). The base game at `f666329b` worked, with sound off. An -O0 build
   ran at 70–80 fps at 640x480 there on 2026-11-06, and Team Arena ran too. The
   optimized build's speed has not been measured.
-- **The G4 can freeze at launch**, with the menu bar cleared, after an earlier run
-  has quit. The cause is unknown. It needs neither sound nor a parameters file,
+- **The G4 can freeze at launch**
+  ([#595](https://github.com/jm2/Quake-III-Arena/issues/595)), with the menu bar
+  cleared, after an earlier run has quit. The cause is unknown. It needs neither sound nor a parameters file,
   leaves no log, and has not been reproduced under ClassicMac. Since #579 the log starts at
   the top of `main`, so the next freeze should show
   [how far it got](target-run.md#a-freeze-at-launch).
@@ -211,6 +212,7 @@ Remote memory corruption and denial of service reachable from the network come b
 
 Most items need a Mac OS 9 run, on hardware or under ClassicMac ([target-run.md](target-run.md)). Entries marked needs target test already have code fixes.
 
+- [ ] [#595 — Mac mini G4 can freeze at launch, with the menu bar cleared, after an earlier run has quit](https://github.com/jm2/Quake-III-Arena/issues/595) — **high**; a later launch on the G4 freezes with the menu bar cleared; cause unknown; not reproduced under ClassicMac; since #579 the log starts at the top of `main`; needs a G4 run, and the hardware checks for #5, #261 and #28 wait on it.
 - [x] [#268 — Renderer requires accelerated AGL, so Mac OS 9 emulators cannot run acceptance tests](https://github.com/jm2/Quake-III-Arena/issues/268) — **medium**; ClassicMac passes the accelerated-renderer check; [target-run.md](target-run.md) says what still needs hardware.
 - [x] [#258 — Retro68 open() requests read/write for every fopen, so locked or read-only data cannot load](https://github.com/jm2/Quake-III-Arena/issues/258) — **high**; Retro68 open() asks for write access; read-only media fail; PR #488 merged.
 - [x] [#15 — Mac renderer initialization leaks partial AGL and DrawSprocket state](https://github.com/jm2/Quake-III-Arena/issues/15) — **high**; partial AGL/DrawSprocket state on failure.
@@ -312,7 +314,7 @@ Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). Every entry 
 
 ## Next steps
 
-- First, the G4's launch freeze: launch, quit and relaunch a build that has #579,
+- First, the G4's launch freeze (#595): launch, quit and relaunch a build that has #579,
   with sound off, and read the log. The other hardware checks come after it.
 - Then on the G4: sound (#5), a harmless parameters file (#261) and the benchmark
   (#28).

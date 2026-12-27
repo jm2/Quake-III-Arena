@@ -34,10 +34,12 @@ the archives' host refuses scripted downloads with HTTP 418.
 
 ## Gaps the ledger does not show
 
-1. **The G4 launch freeze has no issue.** [target-run.md](target-run.md#a-freeze-at-launch)
+1. **The G4 launch freeze had no issue.** [target-run.md](target-run.md#a-freeze-at-launch)
    and the ledger's next steps put it first, and the hardware checks for #5, #261
-   and #28 wait behind it. The ledger tracks only issues, so the freeze has no
-   number, no severity and no place to collect each `q3boot.log`.
+   and #28 wait behind it. The ledger tracks only issues, so the freeze had no
+   number, no severity and no place to collect each `q3boot.log`. It is now
+   [#595](https://github.com/jm2/Quake-III-Arena/issues/595), with a B5 entry
+   in the ledger.
 2. **PR #505 would fail even after provisioning.** Its job fails on any
    `warning:` in the build log. The ledger reports two `-Wstringop-overflow`
    warnings in `R_LerpTag` at `12fa1103`, and `tr_model.c` has not changed
@@ -118,7 +120,8 @@ day, L is more.
 
 ### Phase 0: Housekeeping (an agent, now, no toolchain needed)
 
-- 0a. File an issue for the G4 launch freeze and give it a B5 entry. (S)
+- 0a. File an issue for the G4 launch freeze and give it a B5 entry. Done:
+  [#595](https://github.com/jm2/Quake-III-Arena/issues/595). (S)
 - 0b. Merge `master` into #505's branch and run actionlint again. Leave the PR
   as a draft. (S)
 - 0c. Fix the two `R_LerpTag` `-Wstringop-overflow` warnings. The fix can be
@@ -140,8 +143,8 @@ day, L is more.
 
 Use a build that has #579, #592 and #593.
 
-1. **The launch freeze.** Launch, quit and launch again with sound off, keeping
-   both logs each time, and attach them to 0a's issue. If it freezes, stop and
+1. **The launch freeze (#595).** Launch, quit and launch again with sound off,
+   keeping both logs each time, and attach them to #595. If it freezes, stop and
    triage before going on.
 2. **#261.** Shift-launch, enter `safe`, and check that the config is not run.
    Then use a `MacQuake3Parms.txt` holding `+set s_initsound 1`, which also
@@ -205,7 +208,7 @@ If they pass, close #261, #5 and #28.
 ## Order
 
 ```text
-0a ──────────────────────► Phase 2 (G4) ──► close #261, #5, #28
+#595 (G4) ───────────────► Phase 2 (G4) ──► close #595, #261, #5, #28
 D1 ─► 0b, 0c ─► 1a ─► 1b ─► 1c ──► close #334 ──► engine PRs cross-built in CI
 D3 ─► 3a ─────────────────────────► close #45
 D4 ─► 3b-1 ─► 3b-2 … 3b-4 ────────► close #250   (needs a cross-build: 1c or the maintainer)
@@ -213,5 +216,5 @@ D4 ─► 3b-1 ─► 3b-2 … 3b-4 ────────► close #250   (ne
 D5, or a run on another host ─────► close #225, #50
 ```
 
-These can start today without any decision: 0a, 0b, 0c (written, but not yet
+These can start today without any decision: 0b, 0c (written, but not yet
 confirmed by a cross-build), 3b-1 and 3c-1 to 3c-3.
