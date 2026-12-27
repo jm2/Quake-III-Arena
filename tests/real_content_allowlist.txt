@@ -47,3 +47,27 @@ maps/synth_version45.bsp cm.load.message "CM_LoadMap: maps/synth_version45.bsp h
 maps/synth_version45.bsp world.*.load.message "RE_LoadWorldMap: maps/synth_version45.bsp has wrong version number (45 should be 46)" "RE_LoadWorldMap: maps/synth_version45.bsp: invalid BSP identification/version" 6 #45 The BSP preflight's rejection message for a wrong version.
 maps/synth_version45.bsp world.*.state "worldMapLoaded 1 world 0 files 1 zone 0" "worldMapLoaded 0 world 0 files 0 zone 0" 6 #45 A rejected world is not marked loaded, and its file is freed.
 maps/synth_version45.bsp cm.files 1 0 1 #45 CM_LoadMap frees the file of a map it rejects; retail kept it.
+
+# A model both builds reject (only the synthetic models have one): the MD3
+# validation words the rejection its own way.
+models/synth/version14.md3 model.console.000 "[2] R_LoadMD3: models/synth/version14.md3 has wrong version (14 should be 15)" "[2] RE_RegisterModel: models/synth/version14.md3: invalid identification/version" 1 #77,#44 The MD3 validation's rejection message for a wrong version.
+# On big-endian hosts retail swapped an MD4's header and frames but not
+# ofsBoneNames, which nothing reads, or the LOD and surface headers, so it
+# could not draw MD4 surfaces there; current swaps them all (#79). These are
+# the synthetic MD4's only differences, and only on big-endian hosts, hence
+# "any": swapping just these words in the baseline gives current's bytes.
+models/synth/skeleton.md4 model.md4.boneNames 1677721600 100 any #79,#44 Retail left ofsBoneNames unswapped on big-endian hosts.
+models/synth/skeleton.md4 model.md4.lod.0 "surfaces 0 ofsSurfaces 201326592 ofsEnd 201326592" "surfaces 0 ofsSurfaces 12 ofsEnd 12" any #79,#44 Retail left the LOD header unswapped on big-endian hosts.
+models/synth/skeleton.md4 model.md4.bytes 648:1d991c62128d1752 648:ef854e26f68ce21a any #79,#44 The hunk copy differs by exactly the two entries above on big-endian hosts.
+
+# Retail counted a movie's last chunk as read before it read it, so it never
+# decoded it; current decodes the final payload (#70). The synthetic movie
+# ends with a frame: each held playback has one more frame key, and each
+# playback's end counts one more frame (twice when looping).
+video/synth_movie.roq roq.*.frame.5 - * 2 #70,#41 Retail never decoded a movie's last chunk, here a frame; current does.
+video/synth_movie.roq roq.*.end "*frames 4 *" "*frames 5 *" 3 #70,#41 Each playback ends one frame later, with the last chunk decoded.
+# On a card with textures of 256 texels, retail warned that it would draw a
+# 512x256 movie averaged; current resamples to the card's power-of-two size
+# without the message (#71). The frames it draws are the same.
+video/synth_movie.roq roq.small.console.run.000 "HACK: approxmimating cinematic for Rage Pro or Voodoo" - 1 #71,#41 The small-texture warning is gone; the drawn frames are unchanged.
+video/synth_movie.roq roq.small.console.run.lines 1 0 1 #71,#41 The small-texture warning is gone; the drawn frames are unchanged.
