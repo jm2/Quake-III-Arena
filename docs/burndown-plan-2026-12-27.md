@@ -31,10 +31,11 @@ Found along the way:
   reading a #595 log.
 - `CM_ClipHandleToModel` rejects the capsule handle (254) in both this tree and
   `dbe4ddb` (#598). ioquake3 maps it to the box model.
-- botlib's chat loaders, in both trees, place structures straight after
+- Two of botlib's chat loaders, in both trees, place structures straight after
   strings of any length, so they are misaligned: undefined behavior, which
-  UBSan reports on every chat file (#603 builds that harness without the
-  alignment check). PR #187 addressed part of this and was closed unmerged.
+  UBSan reports in the chat harness (#603 builds that harness without the
+  alignment check). Filed as #605; PR #187 addressed part of it and was
+  closed unmerged.
 
 ## Summary
 
