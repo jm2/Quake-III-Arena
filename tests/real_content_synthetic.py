@@ -17,6 +17,10 @@ workaround, which retail fed from past the lump). They go in pak0.pk3 and
 pak1.pk3 with a broken copy of synth_room in pak0 that pak1 replaces, as a
 later pak replaces an earlier one in the engine.
 
+pak1 also has models as q3data writes them: an MD3 with both LOD files, a
+tag-only weapon hand with cleared bounds (#244), a one-frame head, an MD4 and
+a wrong-version MD3.
+
     python3 tests/real_content_synthetic.py <directory>   # writes pak0.pk3, pak1.pk3
 """
 import math
@@ -391,6 +395,134 @@ def room(seed, fogs=True, flare_fog=-1, lightmaps=3, file_order=FILE_ORDER, grid
     return header + bytes(body)
 
 
+# ---- models
+
+MD3_IDENT, MD4_IDENT = b'IDP3', b'IDP4'
+
+
+def name_bytes(text, size=64):
+    return text.encode().ljust(size, b'\0')
+
+
+def md3(name, frames, tags, surfaces, version=15):
+    """An MD3 as q3data lays it out: header, frames, tags, then each surface's
+    header, shaders, triangles, st and vertexes. frames are (mins, maxs,
+    origin, radius, name), tags a list per frame of (name, origin, axis), and
+    surfaces (name, shaders, triangles, st, vertexes per frame)."""
+    num_tags = len(tags[0]) if tags else 0
+    body = bytearray()
+    for mins, maxs, origin, radius, frame_name in frames:
+        body += struct.pack('<10f', *mins, *maxs, *origin, radius) + name_bytes(frame_name, 16)
+    ofs_tags = 108 + len(body)
+    for frame_tags in tags:
+        for tag_name, origin, axis in frame_tags:
+            body += name_bytes(tag_name) + struct.pack('<12f', *origin, *[v for row in axis for v in row])
+    ofs_surfaces = 108 + len(body)
+    for surface_name, shaders, triangles, st, vertexes in surfaces:
+        data = bytearray()
+        ofs_shaders = 108
+        for index, shader in enumerate(shaders):
+            data += name_bytes(shader) + struct.pack('<i', index)
+        ofs_triangles = 108 + len(data)
+        data += b''.join(struct.pack('<3i', *t) for t in triangles)
+        ofs_st = 108 + len(data)
+        data += b''.join(struct.pack('<2f', *uv) for uv in st)
+        ofs_xyz = 108 + len(data)
+        for frame in vertexes:
+            data += b''.join(struct.pack('<3hH', *[int(round(c * 64)) for c in xyz], normal) for xyz, normal in frame)
+        body += (MD3_IDENT + name_bytes(surface_name) +
+                 struct.pack('<10i', 0, len(frames), len(shaders), len(st), len(triangles), ofs_triangles, ofs_shaders,
+                             ofs_st, ofs_xyz, 108 + len(data)) + data)
+    header = (MD3_IDENT + struct.pack('<i', version) + name_bytes(name) +
+              struct.pack('<9i', 0, len(frames), num_tags, len(surfaces), 0, 108, ofs_tags, ofs_surfaces, 108 + len(body)))
+    return header + bytes(body)
+
+
+def frame_bounds(points, name):
+    mins = [min(p[a] for p in points) for a in range(3)]
+    maxs = [max(p[a] for p in points) for a in range(3)]
+    origin = [(mins[a] + maxs[a]) / 2.0 for a in range(3)]
+    radius = math.sqrt(sum((maxs[a] - origin[a]) ** 2 for a in range(3)))
+    return (mins, maxs, origin, radius, name)
+
+
+def axis(yaw):
+    c, s = math.cos(yaw), math.sin(yaw)
+    return ((c, s, 0.0), (-s, c, 0.0), (0.0, 0.0, 1.0))
+
+
+def box_model(random, name, frames, half, tags, segments=1):
+    """A box (and a lid) that breathes over the frames, with a tag at its foot
+    and one on top that turns; segments=0 drops the lid, for a coarser LOD."""
+    corners = [(x, y, z) for z in (0, 1) for y in (-1, 1) for x in (-1, 1)]
+    faces = [(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4), (2, 6, 3), (3, 6, 7),
+             (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5)]
+    frame_list, tag_list, box_frames, lid_frames = [], [], [], []
+    for f in range(frames):
+        scale = half * (1.0 + 0.125 * f)
+        box = [((x * scale, y * scale, z * scale * 2), random.next() & 0xffff) for x, y, z in corners]
+        lid = [((x * scale * 0.5, y * scale * 0.5, scale * 2 + 4 + f), random.next() & 0xffff)
+               for x, y in ((-1, -1), (1, -1), (-1, 1), (1, 1))]
+        box_frames.append(box)
+        lid_frames.append(lid)
+        frame_list.append(frame_bounds([p for p, _ in box + (lid if segments else [])], 'frame%d' % f))
+        tag_list.append([(tag, (0.0, 0.0, (scale * 2 + 4) * i), axis(0.25 * f * i)) for i, tag in enumerate(tags)])
+    st = [((x + 1) / 2.0, (y + 1) / 2.0 + z) for x, y, z in corners]
+    surfaces = [('Crate_1', ['models/synth/crate', 'models/synth/crate_dirty'], faces, st, box_frames)]
+    if segments:
+        surfaces.append(('lid', ['models/synth/noshader_lid'], [(0, 2, 1), (1, 2, 3)],
+                         [(0, 0), (1, 0), (0, 1), (1, 1)], lid_frames))
+    return md3(name, frame_list, tag_list, surfaces)
+
+
+def tag_only_model(name, frames, tags):
+    """A first-person hand as q3data writes it: no surfaces, cleared bounds
+    (mins 99999, maxs -99999) and the radius that gives (#244)."""
+    frame_list, tag_list = [], []
+    for f in range(frames):
+        frame_list.append(((99999.0,) * 3, (-99999.0,) * 3, (0.0, 0.0, 0.0), 173203.34375, 'hand%d' % f))
+        tag_list.append([(tag, (f * 0.5 - 2.0, -2.75 - i * 0.125 * f, -8.34375 + i), axis(0.0625 * f + i))
+                         for i, tag in enumerate(tags)])
+    return md3(name, frame_list, tag_list, [])
+
+
+def md4(name, frames, bones):
+    """An MD4 with frames and bones and one LOD with no surfaces. Retail never
+    swapped MD4 LOD and surface headers, so on big-endian hosts it could not
+    load surfaces; a surface-free LOD reads the same in either byte order."""
+    frame_size = 40 + 48 * bones
+    ofs_names, ofs_frames = 100, 100 + 64 * bones
+    ofs_lods = ofs_frames + frame_size * frames
+    body = b''.join(name_bytes('bone%d' % b) for b in range(bones))
+    for f in range(frames):
+        body += struct.pack('<10f', -8.0 - f, -8.0, 0.0, 8.0, 8.0 + f, 32.0, -f * 0.5, f * 0.5, 16.0, 19.5 + f)
+        for b in range(bones):
+            c, s = math.cos(0.125 * f * (b + 1)), math.sin(0.125 * f * (b + 1))
+            body += struct.pack('<12f', c, -s, 0.0, 1.0 * b, s, c, 0.0, 0.5 * f, 0.0, 0.0, 1.0, 8.0 * b)
+    body += struct.pack('<3i', 0, 12, 12)
+    return (MD4_IDENT + struct.pack('<i', 1) + name_bytes(name) +
+            struct.pack('<7i', frames, bones, ofs_names, ofs_frames, 1, ofs_lods, 100 + len(body)) + body)
+
+
+def models(seed=7):
+    """{qpath: bytes}: a model with both LOD files, a tag-only hand, a
+    one-frame head, an MD4 and a wrong-version MD3 both builds reject."""
+    random = Random(seed)
+    content = {
+        'models/synth/crate.md3': box_model(random, 'models/synth/crate.md3', 4, 16.0, ['tag_floor', 'tag_top']),
+        'models/synth/crate_1.md3': box_model(random, 'models/synth/crate_1.md3', 4, 16.0, ['tag_floor', 'tag_top']),
+        'models/synth/crate_2.md3': box_model(random, 'models/synth/crate_2.md3', 4, 16.0, ['tag_floor', 'tag_top'],
+                                              segments=0),
+        'models/weapons2/synth/synth_hand.md3': tag_only_model('models/weapons2/synth/synth_hand.md3', 16,
+                                                               ['tag_flash', 'tag_weapon', 'tag_barrel']),
+        'models/players/synth/head.md3': box_model(random, 'models/players/synth/head.md3', 1, 6.0, ['tag_head']),
+        'models/synth/skeleton.md4': md4('models/synth/skeleton.md4', 3, 2),
+    }
+    content['models/synth/version14.md3'] = md3('models/synth/version14.md3', [frame_bounds([(0, 0, 0), (1, 1, 1)], 'f')],
+                                                [], [], version=14)
+    return content
+
+
 def write_paks(directory):
     """pak0.pk3 and pak1.pk3; returns the qpaths of the maps that should win."""
     os.makedirs(directory, exist_ok=True)
@@ -412,6 +544,8 @@ def write_paks(directory):
     with zipfile.ZipFile(os.path.join(directory, 'pak1.pk3'), 'w', zipfile.ZIP_DEFLATED) as pak:
         pak.writestr('maps/synth_room.bsp', maps['maps/synth_room.bsp'])
         pak.writestr('maps/synth_onelightmap.bsp', maps['maps/synth_onelightmap.bsp'])
+        for qpath, data in sorted(models().items()):
+            pak.writestr(qpath, data)
     return sorted(maps) + ['maps/synth_version45.bsp']
 
 

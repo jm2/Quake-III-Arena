@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Issue #253: check tests/real_content_equivalence.py without game data. It
-# compares the current tree with the baseline commit on generated maps
-# (tests/real_content_synthetic.py), which must differ only where
+# compares the current tree with the baseline commit on generated maps and
+# models (tests/real_content_synthetic.py), which must differ only where
 # tests/real_content_allowlist.txt says, and then checks that it fails on
 # what it is for: unallowed differences, allow-list entries whose count or
-# values are wrong, and a current tree with a changed trace epsilon and the
-# q3dm17 flare fog clamp (#284) reverted. A shallow clone fetches the
+# values are wrong, and a current tree with a changed trace epsilon, the
+# q3dm17 flare fog clamp (#284) reverted and the MD3 frame bounds order check
+# that rejected tag-only models restored (#282). A shallow clone fetches the
 # baseline commit from origin; without it this fails rather than skips.
 set -euo pipefail
 export TMPDIR="${TMPDIR:-/var/tmp}"
@@ -39,7 +40,7 @@ expect_line() {
 "${Q3_DRIVER[@]}" > "$Q3_TEST_DIR/skip.log"
 expect_line "skip" "$Q3_TEST_DIR/skip.log" "real content equivalence skipped"
 
-# the generated maps, both harnesses: only allowed differences
+# the generated content, every harness: only allowed differences
 "${Q3_DRIVER[@]}" --synthetic --fetch-baseline --build-cache "$Q3_CACHE" --output-dir "$Q3_TEST_DIR/out" \
     > "$Q3_TEST_DIR/synthetic.log" 2>&1 || { cat "$Q3_TEST_DIR/synthetic.log"; echo "FAIL: synthetic" >&2; exit 1; }
 cat "$Q3_TEST_DIR/synthetic.log"
@@ -51,6 +52,13 @@ for Q3_KEY in "cm.load ok" "cm.trace.capsule.counts" "cm.areaconnect.2" "world.o
     expect_line "output" "$Q3_TEST_DIR/out/current.txt" "maps/synth_room.bsp $Q3_KEY"
 done
 expect_line "rejection" "$Q3_TEST_DIR/out/baseline.txt" "maps/synth_onelightmap.bsp cm.load ok"
+for Q3_KEY in "model.md3.0.header frames 16 tags 3 surfaces 0" "model.lerptag.2 tag_barrel found 24" \
+        "model.bounds 99999 99999 99999 -99999" "model.console.again.lines 0"; do
+    expect_line "output" "$Q3_TEST_DIR/out/current.txt" "models/weapons2/synth/synth_hand.md3 $Q3_KEY"
+done
+expect_line "output" "$Q3_TEST_DIR/out/current.txt" "models/synth/crate.md3 model.md3.0.surface.0.xyz"
+expect_line "output" "$Q3_TEST_DIR/out/current.txt" "models/synth/skeleton.md4 model.md4.frames"
+expect_line "output" "$Q3_TEST_DIR/out/current.txt" "models/synth/version14.md3 model.register 0"
 
 # the same outputs against other allow-lists
 Q3_OUT=("$Q3_TEST_DIR/out/baseline.txt" "$Q3_TEST_DIR/out/current.txt")
@@ -84,7 +92,7 @@ expect_failure "no reference" "$Q3_TEST_DIR/noref.log" \
     "${Q3_DRIVER[@]}" --compare "${Q3_OUT[@]}" --allowlist "$Q3_TEST_DIR/noref.txt"
 expect_line "no reference" "$Q3_TEST_DIR/noref.log" "reference must be"
 
-# a current tree that traces differently and has #284 reverted
+# a current tree that traces differently and has #284 and #282 reverted
 Q3_TREE="$Q3_TEST_DIR/tree"
 mkdir -p "$Q3_TREE/code"
 for Q3_DIR in qcommon game cgame ui renderer; do cp -R "$Q3_TEST_ROOT/code/$Q3_DIR" "$Q3_TREE/code/"; done
@@ -96,10 +104,18 @@ def change(path, old, new):
     open(path, 'w').write(text.replace(old, new))
 change(sys.argv[1] + '/code/qcommon/cm_local.h', 'SURFACE_CLIP_EPSILON\t(0.125)', 'SURFACE_CLIP_EPSILON\t(0.0625)')
 change(sys.argv[1] + '/code/renderer/tr_bsp.c', 'fogNum < -1 || fogNum >= s_worldData.numfogs - 1', 'fogNum < -1')
+change(sys.argv[1] + '/code/renderer/tr_model_validate.h', '\tif ( !R_ModelFloats(data, 10) || R_ModelFloat(data + 36) < 0 ) return qfalse;\n',
+       '\tunsigned int axis;\n\tif ( !R_ModelFloats(data, 10) || R_ModelFloat(data + 36) < 0 ) return qfalse;\n'
+       '\tfor ( axis = 0; axis < 3; axis++ ) if ( R_ModelFloat(data + axis * 4) > R_ModelFloat(data + 12 + axis * 4) ) return qfalse;\n')
 EOF
 expect_failure "changed tree" "$Q3_TEST_DIR/changed.log" \
-    "${Q3_DRIVER[@]}" --synthetic --current-tree "$Q3_TREE" --build-cache "$Q3_CACHE"
+    "${Q3_DRIVER[@]}" --synthetic --current-tree "$Q3_TREE" --build-cache "$Q3_CACHE" --output-dir "$Q3_TEST_DIR/changed"
 expect_line "changed tree" "$Q3_TEST_DIR/changed.log" "DIFFERENCE maps/synth_flarefog.bsp cm.trace.box.00"
 expect_line "changed tree" "$Q3_TEST_DIR/changed.log" "allows 18 differences on maps/synth_flarefog.bsp, but 0 were found"
+# the report lists only the first differences: the rest are in its output
+Q3_CHANGED="$Q3_TEST_DIR/changed/current.txt"
+expect_line "changed tree" "$Q3_CHANGED" "models/weapons2/synth/synth_hand.md3 model.register 0"
+expect_line "changed tree" "$Q3_CHANGED" \
+    "synth_hand.md3 model.console.000 [2] RE_RegisterModel: models/weapons2/synth/synth_hand.md3: invalid frame bounds"
 expect_line "changed tree" "$Q3_TEST_DIR/changed.log" "the current tree does not load this content as the baseline does"
 echo "real content equivalence self-tests passed"

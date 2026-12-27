@@ -12,10 +12,11 @@ Content (the same variables as tests/run_real_content_tests.sh):
   Q3_DEMO_PAK0        the demo's pak0.pk3
   Q3_RETAIL_BASEQ3    a baseq3 directory with the retail pak?.pk3
   Q3_REAL_CONTENT_MAPS  optional: only these maps (names without maps/ or .bsp)
-Without either, it says so and exits 0. --synthetic uses the generated maps of
-tests/real_content_synthetic.py instead, which is how CI checks the machinery
-on every PR. Paks are read in the engine's order, so a later pak's file wins,
-and the files the harnesses need are extracted to a temporary directory.
+Without either, it says so and exits 0. --synthetic uses the generated maps
+and models of tests/real_content_synthetic.py instead, which is how CI checks
+the machinery on every PR. Paks are read in the engine's order, so a later
+pak's file wins, and the files the harnesses need are extracted to a
+temporary directory.
 
 The baseline commit has to be in the clone. A shallow CI checkout lacks it:
 fetch it first with `git fetch --depth=1 origin <sha>`, or pass
@@ -87,6 +88,10 @@ HARNESSES = [
             ['code/renderer/tr_bsp.c', 'code/renderer/tr_curve.c', 'code/game/q_shared.c', 'code/game/q_math.c'],
             ['code/renderer', 'code/qcommon', 'code/game', 'code/cgame', 'code/ui'], MAPS,
             # no GL headers on the host: the loaders need only a few names
+            flags=['-include', os.path.join(TESTS, 'renderer_image_gl_stub.h')]),
+    Harness('model', 'tests/real_content_model.c',
+            ['code/renderer/tr_model.c', 'code/game/q_shared.c', 'code/game/q_math.c'],
+            ['code/renderer', 'code/qcommon', 'code/game', 'code/cgame', 'code/ui'], r'models/.+\.md[34]$',
             flags=['-include', os.path.join(TESTS, 'renderer_image_gl_stub.h')]),
 ]
 HARNESS_FILES = ['tests/real_content_harness.h', 'tests/renderer_image_gl_stub.h']
