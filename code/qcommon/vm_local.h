@@ -145,6 +145,7 @@ struct vm_s {
 	qboolean	compiled;
 	byte		*codeBase;
 	int			codeLength;
+	byte		*instructionStarts;	// interpreter: a bit per code byte, set where an instruction starts
 	byte		*qvmImage;		// original image for exact restart comparison
 	int			qvmImageLength;
 

@@ -158,12 +158,17 @@ VM_PrepareInterpreter
 ====================
 */
 qboolean VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
-	int op, pc, instruction, operandSize, value;
+	int op, pc, instruction, operandSize, value, mapLength;
 	byte *code = (byte *)header + header->codeOffset;
 	int *codeBase;
 
 	// Validate the entire instruction stream before writing either table.
-	// VM_Create has already validated the header and allocation arithmetic.
+	// VM_Create has already validated the header, and the decoded code's
+	// int per byte; its instruction start map needs a bit per byte more.
+	if ( vm->codeLength > (INT_MAX - 31) / (int)(sizeof(int) + 1) ) {
+		return qfalse;
+	}
+	mapLength = (vm->codeLength + 7) / 8;
 	pc = 0;
 	for ( instruction = 0; instruction < header->instructionCount; instruction++ ) {
 		if ( pc >= header->codeLength ) {
@@ -188,11 +193,15 @@ qboolean VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 
 	// q3asm may pad the code section after the declared instructions.
 	// Preserve that layout while ensuring every decoded operand is in range.
-	vm->codeBase = Hunk_Alloc( vm->codeLength * sizeof(int), h_high );
+	// The map of instruction starts shares the allocation (and the hunk's
+	// lifetime) of the decoded code.
+	vm->codeBase = Hunk_Alloc( vm->codeLength * sizeof(int) + mapLength, h_high );
 	codeBase = (int *)vm->codeBase;
+	vm->instructionStarts = (byte *)(codeBase + vm->codeLength);
 	pc = 0;
 	for ( instruction = 0; instruction < header->instructionCount; instruction++ ) {
 		vm->instructionPointers[instruction] = pc;
+		vm->instructionStarts[pc >> 3] |= 1 << (pc & 7);
 		op = code[pc];
 		codeBase[pc++] = op;
 		operandSize = VM_OperandSize( op );
@@ -224,21 +233,9 @@ static qboolean VM_DataRange( vm_t *vm, unsigned int offset, unsigned int length
 
 /* Return addresses live in writable VM data. Require an instruction boundary,
  * not merely an offset into the expanded opcode/operand buffer. */
-static qboolean VM_ValidReturnAddress( vm_t *vm, int pc ) {
-	int low = 0, high = vm->instructionPointersLength / sizeof(int);
-	while ( low < high ) {
-		int middle = low + (high - low) / 2;
-		int offset = vm->instructionPointers[middle];
-		if ( pc == offset ) {
-			return qtrue;
-		}
-		if ( pc < offset ) {
-			high = middle;
-		} else {
-			low = middle + 1;
-		}
-	}
-	return qfalse;
+static qboolean VM_ValidReturnAddress( const byte *instructionStarts, int codeLength, int pc ) {
+	return (unsigned int)pc < (unsigned int)codeLength &&
+	       ((instructionStarts[pc >> 3] >> (pc & 7)) & 1);
 }
 
 /* Operands required before executing each opcode. Positive stack growth is
@@ -304,6 +301,8 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 	int		v1;
 	int		dataMask;
 	int		stackFloor;
+	const byte	*instructionStarts;
+	int		codeLength;
 	const int entryFrame = VM_ENTRY_FRAME_SIZE;
 	qboolean wasInterpreting;
 	int		nestingLevel;
@@ -351,6 +350,8 @@ int	VM_CallInterpreted( vm_t *vm, int *args ) {
 	image = vm->dataBase;
 	codeImage = (int *)vm->codeBase;
 	dataMask = vm->dataMask;
+	instructionStarts = vm->instructionStarts;
+	codeLength = vm->codeLength;
 	
 	// Reserve two initialized slots below the first operand so cached
 	// reads of opStack[0] and opStack[-1] are safe even at depth zero.
@@ -559,7 +560,7 @@ nextInstruction2:
 					Com_Printf( "%s<--- %s\n", DEBUGSTR, VM_ValueToSymbol( vm, programCounter ) );
 				}
 #endif
-				if ( !VM_ValidReturnAddress( vm, programCounter ) ) {
+				if ( !VM_ValidReturnAddress( instructionStarts, codeLength, programCounter ) ) {
 					VM_INTERPRETER_ERROR( "VM syscall return address out of range" );
 				}
 			} else {
@@ -630,7 +631,7 @@ nextInstruction2:
 				}
 				goto done;
 			}
-			if ( !VM_ValidReturnAddress( vm, programCounter ) ) {
+			if ( !VM_ValidReturnAddress( instructionStarts, codeLength, programCounter ) ) {
 				VM_INTERPRETER_ERROR( "VM return address out of range" );
 			}
 			goto nextInstruction;
