@@ -1,0 +1,49 @@
+# Differences tests/real_content_equivalence.py allows between id's 1.32c code
+# (the baseline) and the current tree on the same content: only changes made
+# on purpose, each with its reason and the commit or issue that made it.
+#
+# <input> <key> <baseline> <current> <count> <reference> <justification>
+#
+# input, key, baseline and current must match the whole field; * in them
+# matches any text, a field with spaces goes in double quotes, and "-" is a
+# key one side did not print. count is how many keys the entry must match on
+# each input it applies to (an input with a key that matches input and key):
+# a number, so a new difference in the same place, or a fixed one, fails
+# until the entry is updated; or "any" where the count depends on the
+# content, such as one key per patch.
+# reference is #<issue> or a commit, comma-separated. Prefer adding a key
+# that isolates a change to allowing a key that hides others.
+
+# Retail R_MovePatchSurfacesToHunk copied heightLodError onto itself, so the
+# hunk copy it renders with was all zero; current copies it.
+* world.*.surface.*.heightLodError zero * any 60b8909 The hunk copy of heightLodError is all zero in retail and the computed errors in current; the harness prints "zero" for an all-zero array.
+
+# Retail R_StitchPatches' reversed loops gave the column or row they insert
+# the LOD error one float past the array, the zone's ZONEID, which counts as
+# no error; current gives it 0.
+# The harness hashes that ZONEID as 0 and counts it in this key. The synthetic
+# maps have no reversed stitch, so only real maps can match it.
+* world.*.surface.*.lodError.zoneid * 0 any 1a3a69d An inserted LOD error read past the array (ZONEID in retail) is 0 in current.
+
+# q3dm17 has 13 flares with fogNum 0 and no fog volumes: retail gave them
+# fogIndex 1, past world->fogs (numfogs 1); current clamps them to 0
+# (cdcf1280, merged in #284). Once per flare in each of the world harness's
+# six load variants.
+maps/q3dm17.bsp world.*.surface.*.fogIndex 1 0 78 #284,#243 Flares fogged past the only fog (fogIndex 1 of numfogs 1) are unfogged in current.
+# The synthetic copy of that layout: three flares, one fog, six variants.
+maps/synth_flarefog.bsp world.*.surface.*.fogIndex 1 0 18 #284,#243 Synthetic q3dm17 flare layout: fogIndex 1 of numfogs 1 is clamped to 0.
+
+# A map with one lightmap: retail made the second slot from the 48 KB after
+# the lump, current reuses lightmap 0 for it. The synthetic map puts the
+# lump first so retail reads the following lumps rather than past the file.
+# Five variants: r_vertexLight uploads no lightmaps.
+maps/synth_onelightmap.bsp world.*.image.1 "*lightmap1 128x128 mipmap 0 picmip 0 wrap 10496 *" "*lightmap1 128x128 mipmap 0 picmip 0 wrap 10496 *" 5 #82 The second lightmap slot of a one-lightmap map is built from lightmap 0, not from the bytes after the lump.
+
+# A BSP both builds reject (only the synthetic maps have one). The #45
+# preflight words rejections its own way, the renderer now rejects before it
+# marks the world loaded, and both loaders free the file they read; retail
+# did neither.
+maps/synth_version45.bsp cm.load.message "CM_LoadMap: maps/synth_version45.bsp has wrong version number (45 should be 46)" "CM_LoadMap: maps/synth_version45.bsp: invalid BSP identification/version" 1 #45 The BSP preflight's rejection message for a wrong version.
+maps/synth_version45.bsp world.*.load.message "RE_LoadWorldMap: maps/synth_version45.bsp has wrong version number (45 should be 46)" "RE_LoadWorldMap: maps/synth_version45.bsp: invalid BSP identification/version" 6 #45 The BSP preflight's rejection message for a wrong version.
+maps/synth_version45.bsp world.*.state "worldMapLoaded 1 world 0 files 1 zone 0" "worldMapLoaded 0 world 0 files 0 zone 0" 6 #45 A rejected world is not marked loaded, and its file is freed.
+maps/synth_version45.bsp cm.files 1 0 1 #45 CM_LoadMap frees the file of a map it rejects; retail kept it.
