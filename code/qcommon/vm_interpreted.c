@@ -521,7 +521,7 @@ nextInstruction2:
 				// system call
 				int		r;
 				int		temp;
-				int syscallArgs[16] = {0};
+				int syscallArgs[16];
 				int available;
 #ifdef DEBUG_VM
 				int		stomped;
@@ -543,10 +543,12 @@ nextInstruction2:
 				// available words and zero missing ones so an undersized frame
 				// cannot expose native memory beyond the VM data allocation.
 				available = (dataMask + 1 - (programStack + 4)) / sizeof(int);
-				if ( available > 16 ) {
-					available = 16;
+				if ( available >= 16 ) {
+					memcpy( syscallArgs, image + programStack + 4, sizeof(syscallArgs) );
+				} else {
+					memcpy( syscallArgs, image + programStack + 4, available * sizeof(int) );
+					memset( syscallArgs + available, 0, (16 - available) * sizeof(int) );
 				}
-				memcpy( syscallArgs, image + programStack + 4, available * sizeof(int) );
 				r = vm->systemCall( syscallArgs );
 				// An EXEC_NOW "map" or "vid_restart" can free this VM and clear
 				// the hunk under its image (ioquake3 refuses VM_Free while a VM
