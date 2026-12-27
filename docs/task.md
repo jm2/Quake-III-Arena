@@ -1,6 +1,6 @@
 # Quake III Arena Mac OS 9 burndown ledger
 
-Last updated: 2026-12-07
+Last updated: 2026-12-27
 
 This is the authoritative continuation ledger. It lists every tracked GitHub
 issue exactly once as a checkbox entry, grouped into burndown sections that
@@ -67,7 +67,8 @@ and its evidence links, is archived unchanged in
   paths, real speed, or whether the boot log survives a power cut.
 - `master` at `12fa1103` cross-builds with Retro68 (GCC 12.2.0, Retro68
   `83b9c8d2c5`): `Quake3.pef` 3,150,199 bytes and `Quake3_TeamArena.pef` 3,383,881
-  bytes. There are two compiler warnings, `-Wstringop-overflow` in `R_LerpTag`.
+  bytes. There are two compiler warnings, `-Wstringop-overflow` in `R_LerpTag`; draft PR #596
+  removes them.
 - All CI checks pass at `12fa1103`. They run the 265 host regression runners with
   GCC and Clang, and on 32-bit big-endian PowerPC Linux.
 
@@ -142,11 +143,11 @@ A launchable application must come out of every build, from a pinned toolchain, 
 
 Close the gaps that let the September regressions through.
 
-- [ ] [#253 — No real-content equivalence tests; synthetic fixtures missed stock-asset regressions](https://github.com/jm2/Quake-III-Arena/issues/253) — **high**; real-content equivalence tests; PR #531 added a boot harness, which CI skips for lack of game data; undecided: where CI would get it.
+- [ ] [#253 — No real-content equivalence tests; synthetic fixtures missed stock-asset regressions](https://github.com/jm2/Quake-III-Arena/issues/253) — **high**; real-content equivalence tests; PR #531 added a boot harness, which CI skips for lack of game data; draft PRs #598 (BSP collision and renderer world), #600 (models, RoQ) and #603 (bot chat, images) compare stock content with `dbe4ddb`, AAS not yet; their CI job needs the demo license confirmed, the `Q3_DEMO_MIRROR` secret and the `Q3_DEMO_PAK0_SHA256` variable.
 - [x] [#224 — CI never builds the PPC product or tests any 32-bit big-endian configuration](https://github.com/jm2/Quake-III-Arena/issues/224) — **medium**; 32-bit big-endian CI; PR #335 merged; the PPC product build criterion moved to #334.
 - [x] [#29 — Modern CVE coverage has no auditable provenance or regression matrix](https://github.com/jm2/Quake-III-Arena/issues/29) — **assurance gate**; CVE provenance and regression matrix; PR #572 merged.
 - [x] [#276 — Code comments and plan cite CVE ids that belong to unrelated products or other bugs](https://github.com/jm2/Quake-III-Arena/issues/276) — **informational**; CVE ids in comments that belong to other products; PR #572 merged.
-- [ ] [#334 — CI never compiles the Retro68 PPC product (follow-up to #224)](https://github.com/jm2/Quake-III-Arena/issues/334) — **medium**; CI never compiles the Retro68 PPC product (base and Team Arena); draft PR #505 waits on somewhere to host the Apple SDK archives.
+- [ ] [#334 — CI never compiles the Retro68 PPC product (follow-up to #224)](https://github.com/jm2/Quake-III-Arena/issues/334) — **medium**; CI never compiles the Retro68 PPC product (base and Team Arena); draft PR #505 waits on its update (merge with master, a cold-run fix, encrypted caches) being pushed, then on the `RETRO68_SDK_MIRROR` and `RETRO68_CACHE_KEY` secrets.
 - [x] [#333 — LongSwap shifts a byte into the int sign bit (undefined behaviour) on every big-endian swap](https://github.com/jm2/Quake-III-Arena/issues/333) — **low**; `LongSwap` shifted a byte into the `int` sign bit (undefined behavior) on every big-endian swap; found by the ppc32 big-endian CI; PR #343 merged.
 - [x] [#395 — Add printf format attributes to engine and module print/format functions and build with -Werror=format](https://github.com/jm2/Quake-III-Arena/issues/395) — **low**; no printf format attributes, so format/argument mismatches such as #390 and #394 compile silently; build with `-Werror=format`.
 
@@ -255,7 +256,8 @@ The paused September queue. Resume only after B1–B4, and fix false positives a
 - [x] [#42 — Replace legacy BMP, PCX, and TGA loaders with bounded cursor decoders](https://github.com/jm2/Quake-III-Arena/issues/42) — **high**; BMP/PCX/TGA: retail and PPC acceptance.
 - [x] [#43 — Make JPEG I/O length-aware and consolidate duplicate libjpeg APIs](https://github.com/jm2/Quake-III-Arena/issues/43) — **high**; JPEG: retail and screenshot acceptance.
 - [x] [#44 — Validate MD3 and MD4 layout before allocation, copy, or endian swap](https://github.com/jm2/Quake-III-Arena/issues/44) — **high**; MD3/MD4: retail and missionpack acceptance.
-- [ ] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP host criteria verified, and retail maps load on a G4; a map too big for a small `com_hunkMegs` is refused under ClassicMac; undecided: a renderer memory preflight.
+- [ ] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP host criteria verified, and retail maps load on a G4; a map too big for a small `com_hunkMegs` is refused under ClassicMac; no renderer preflight: draft PR #597 tests the `ERR_DROP` recovery instead, and found #599.
+- [ ] [#599 — A world load that runs out of hunk leaves its patch grids and a decoded texture in the zone](https://github.com/jm2/Quake-III-Arena/issues/599) — **low**; a world load that runs out of hunk leaks about 4 KB of renderer zone per try, as 1.32c did; draft PR #601, stacked on #597, frees it; needs a Retro68 cross-build.
 - [x] [#46 — Enforce fixed limits and ownership in shader, skin, and font parsers](https://github.com/jm2/Quake-III-Arena/issues/46) — **high**; shader/skin/font: derived rendering conversions.
 - [x] [#47 — Validate AAS lumps and graph indexes before enabling bot world](https://github.com/jm2/Quake-III-Arena/issues/47) — **high**; AAS: validate the whole file before loaded.
 - [x] [#48 — Bound bot preprocessor, token, and path operations](https://github.com/jm2/Quake-III-Arena/issues/48) — **high**; bot parser: work and recursion limits.
@@ -285,7 +287,7 @@ Measure on target after B1. The product builds at -O2, or -O0 with `--bringup`.
 
 - [ ] [#28 — Release builds force debug optimization and disable key GL fast paths](https://github.com/jm2/Quake-III-Arena/issues/28) — **medium**; Release builds at -O0 with GL fast paths disabled; PRs #548 and #549 merged; the benchmark on period hardware remains.
 - [x] [#249 — Per-vertex float guards call out-of-line Com_Memcpy (5-13x slower lighting loops)](https://github.com/jm2/Quake-III-Arena/issues/249) — **medium**; per-vertex float guards 5–13x slower; PR #568 merged.
-- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op; not started: it means reworking the QVM sandbox, and only mods and cross-game play would gain.
+- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op; draft PR #602 keeps every #35 check at 1.25x of `204fe36` per VM instruction at -O2 (master: 2.34x), counted with Linux GCC 12; needs a Retro68 cross-build and a count with its GCC.
 - [x] [#251 — Map-load preflights and non-recursive box queries add 1.2-2.3x load and query cost](https://github.com/jm2/Quake-III-Arena/issues/251) — **low**; map-load preflights and box queries 1.2–2.3x slower; PR #576 merged.
 
 ## B8 — Team Arena
@@ -319,5 +321,8 @@ Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). Every entry 
 - Then on the G4: sound (#5), a harmless parameters file (#261) and the benchmark
   (#28).
 - Packaging runs on other machines: macOS (#225) and Windows (#50).
-- Decisions: a renderer memory preflight (#45), game data for CI (#253), hosting the
-  Apple SDK archives for CI (#334), and whether to attempt #250.
+- Retro68 cross-builds of the engine drafts: #596, #601 and #602.
+- Pushes this session's token can't make, because they change workflows: #505's
+  update, and #598's CI job.
+- Decisions: the demo license, a mirror and a pak checksum for the content checks
+  (#253), and the SDK mirror and cache key for CI (#334).

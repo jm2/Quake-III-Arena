@@ -5,6 +5,37 @@ PR #505. [task.md](task.md) is still the ledger. This plan sets the order for
 the remaining work and says what each step is waiting for. When a step lands,
 tick its ledger entry as usual.
 
+## Outcome, 2026-12-27
+
+This is what came of the plan the same day. Every change is a draft PR, to be marked
+ready after a Retro68 cross-build where it touches the engine. None has merged.
+
+| Step | Result | Waits on |
+| --- | --- | --- |
+| 0a | #595 filed for the G4 launch freeze. | A G4 run. |
+| 0b, 1b (D1) | #505's branch merged with `master`, fixed for a cold run (submodules before `setup_retro68.sh`), and its caches encrypted with a second secret. Not on GitHub yet: this session's token can't push workflow files, so the maintainer pushes the bundle. | The push, then the `RETRO68_SDK_MIRROR` and `RETRO68_CACHE_KEY` secrets. |
+| 0c | #596 removes the two `-Wstringop-overflow` warnings in `R_LerpTag`. | A Retro68 cross-build. |
+| 3a (D3) | #597 pins the renderer's `ERR_DROP` recovery at each of 34 first-failing hunk allocations and closes #45 without a preflight. It found a zone leak, filed as #599. #601, stacked on #597, fixes it. | A Retro68 cross-build of #601. |
+| 3b (D4) | #602 keeps every #35 check. Per VM instruction it costs 1.25 times what `204fe36` cost at -O2 (`master`: 2.34 times), counted with Linux GCC 12 on ppc32. An independent review found no input that gets further than on `master`. | A Retro68 cross-build, and the count with Retro68's GCC. |
+| 3c (D2) | #598 compares BSP collision and the renderer world with `dbe4ddb`, #600 adds models and RoQ, and #603 adds bot chat and images. AAS is not covered yet. The self-tests run on generated content. The CI job for the demo pak is a separate commit for the maintainer to push. | The demo license, the `Q3_DEMO_MIRROR` secret, the `Q3_DEMO_PAK0_SHA256` variable, and a first run on stock content. |
+| Phases 2 and 4 (D5) | Not started. The maintainer does the G4 session and both packaging runs. | |
+
+Found along the way:
+
+- This tree's game, cgame and ui code no longer builds as QVMs. `q_shared.c` uses
+  `strrchr`, which `bg_lib.h` doesn't declare, and `UI_Init` calls
+  `fflush(stdout)`. The Mac links them statically, so nothing that ships is broken.
+- The `printf(...); fflush(stdout);` traces in `ui_main.c`, `ui_atoms.c` and
+  `cl_main.c` date from bring-up. `Sys_Yield` in `mac_main.c` writes to `stdout`
+  to reproduce their timing, for "timing race conditions". Keep that in mind when
+  reading a #595 log.
+- `CM_ClipHandleToModel` rejects the capsule handle (254) in both this tree and
+  `dbe4ddb` (#598). ioquake3 maps it to the box model.
+- botlib's chat loaders, in both trees, place structures straight after
+  strings of any length, so they are misaligned: undefined behavior, which
+  UBSan reports on every chat file (#603 builds that harness without the
+  alignment check). PR #187 addressed part of this and was closed unmerged.
+
 ## Summary
 
 The code is written for seven of the nine issues. Most of what is left is runs
