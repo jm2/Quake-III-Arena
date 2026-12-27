@@ -20,10 +20,12 @@ later pak replaces an earlier one in the engine.
 pak1 also has models as q3data writes them: an MD3 with both LOD files, a
 tag-only weapon hand with cleared bounds (#244), a one-frame head, an MD4 and
 a wrong-version MD3; a RoQ movie as id's encoder writes them, with a
-codebook of 2x2 entries only (#247) and a frame as its last chunk; and bot
-files in the botlib's syntax, written for this test, with synonyms that
-lengthen chat (#245), an include behind a doubled separator, and a chat file
-both builds reject.
+codebook of 2x2 entries only (#247) and a frame as its last chunk; bot files
+in the botlib's syntax, written for this test, with synonyms that lengthen
+chat (#245), an include behind a doubled separator, and a chat file both
+builds reject; and images: raw, run-length, gray and top-down TGAs, an 8-bit
+PCX, 8-, 24- and 32-bit BMPs and JPEGs from a small encoder here, among them
+a progressive and a grayscale one, which retail could not load.
 
     python3 tests/real_content_synthetic.py <directory>   # writes pak0.pk3, pak1.pk3
 """
@@ -803,6 +805,248 @@ chat "other"
 }
 
 
+# ---- images as the stock tools write them: TGA (raw, run-length, gray), an
+# 8-bit PCX, Windows BMPs, and JPEGs from a small encoder here (the standard
+# library has none). Pixels are (r, g, b, a), top row first.
+
+def picture(width, height, seed):
+    random = Random(seed)
+    rows = []
+    for y in range(height):
+        row = []
+        for x in range(width):
+            # gradients, a hard edge and some noise, with runs for RLE
+            r = (x * 255 // max(width - 1, 1)) if x < width - 2 else 200
+            g = (y * 255 // max(height - 1, 1))
+            b = 255 - r if (x // 4 + y) % 3 else 0
+            a = 255 if (x + y) % 5 else (x * 40 + y * 7) & 255
+            if random.next() % 7 == 0:
+                g = random.next() & 255
+            row.append((r, g, b, a))
+        rows.append(row)
+    return rows
+
+
+def tga(rows, depth, rle=False, gray=False, top_down=False, ident=b'', image_type=None, colormap=0):
+    height, width = len(rows), len(rows[0])
+    if image_type is None:
+        image_type = 3 if gray else 10 if rle else 2
+    data = struct.pack('<BBBHHBHHHHBB', len(ident), colormap, image_type, 0, 256 if colormap else 0,
+                       24 if colormap else 0, 0, 0, width, height, depth, (0x20 if top_down else 0) | (8 if depth == 32 else 0))
+    data += ident
+
+    def pixel(p):
+        if gray:
+            return bytes([p[0]])
+        return bytes([p[2], p[1], p[0]] + ([p[3]] if depth == 32 else []))
+
+    # the file's first row is the bottom one unless the header says otherwise
+    stream = [pixel(p) for row in (rows if top_down else rows[::-1]) for p in row]
+    if not rle:
+        return data + b''.join(stream)
+    # packets as long as allowed, across row ends as id's tools wrote them, and
+    # the last pixel as a run of 128, past the image, which ends it
+    out, i, last = [], 0, len(stream) - 1
+    while i < last:
+        run = 1
+        while i + run < last and run < 128 and stream[i + run] == stream[i]:
+            run += 1
+        if run > 1:
+            out.append(bytes([0x80 | (run - 1)]) + stream[i])
+            i += run
+            continue
+        raw = 1
+        while i + raw < last and raw < 128 and stream[i + raw] != stream[i + raw - 1]:
+            raw += 1
+        out.append(bytes([raw - 1]) + b''.join(stream[i:i + raw]))
+        i += raw
+    return data + b''.join(out) + bytes([0xff]) + stream[last]
+
+
+def pcx(rows, seed):
+    height, width = len(rows), len(rows[0])
+    random = Random(seed)
+    palette = [(random.next() & 255, random.next() & 255, random.next() & 255) for _ in range(256)]
+    indexes = [[(p[0] // 32 * 8 + p[1] // 64) * 2 % 256 if x % 6 else 0xc5 for x, p in enumerate(row)]
+               for row in rows]
+    header = struct.pack('<BBBBHHHHHH', 0x0a, 5, 1, 8, 0, 0, width - 1, height - 1, 72, 72)
+    header += bytes(48) + struct.pack('<BBHH', 0, 1, width, 1) + bytes(58)
+    out = bytearray()
+    for row in indexes:
+        x = 0
+        # a run never passes the row's end, as id's tools wrote them
+        while x < width:
+            run = 1
+            while x + run < width and run < 63 and row[x + run] == row[x]:
+                run += 1
+            if run > 1 or row[x] >= 0xc0:
+                out += bytes([0xc0 | run, row[x]])
+            else:
+                out.append(row[x])
+            x += run
+    return header + bytes(out) + b'\x0c' + bytes(c for color in palette for c in color)
+
+
+def bmp(rows, depth, image_size=True):
+    height, width = len(rows), len(rows[0])
+    palette = b''
+    if depth == 8:
+        palette = b''.join(bytes([(i * 7) & 255, (i * 3) & 255, i, 0]) for i in range(256))
+        pixels = b''.join(bytes((p[0] ^ p[1]) & 255 for p in row) for row in rows[::-1])
+    else:
+        pixels = b''.join(bytes(c for p in row for c in ([p[2], p[1], p[0]] + ([p[3]] if depth == 32 else [])))
+                          for row in rows[::-1])
+    # widths with no row padding: retail's LoadBMP ignored it
+    assert len(pixels) == width * height * depth // 8 and (width * depth // 8) % 4 == 0
+    offset = 54 + len(palette)
+    dib = struct.pack('<IiiHHIIiiII', 40, width, height, 1, depth, 0, len(pixels) if image_size else 0,
+                      2835, 2835, 0, 0)
+    return b'BM' + struct.pack('<IHHI', offset + len(pixels), 0, 0, offset) + dib + palette + pixels
+
+
+# the natural index of each zigzag position
+ZIGZAG = sorted(range(64), key=lambda i: (i // 8 + i % 8, i // 8 if (i // 8 + i % 8) % 2 else i % 8))
+
+
+def jpeg(rows, gray=False, progressive=False):
+    """A JFIF JPEG, 4:4:4, with flat Huffman tables that hold every symbol."""
+    height, width = len(rows), len(rows[0])
+    quant = [1 + (i // 8 + i % 8) * 2 for i in range(64)]
+    dc_symbols = list(range(12))
+    ac_symbols = [0x00, 0xf0] + [run << 4 | size for run in range(16) for size in range(1, 11)]
+
+    def codes(length, symbols):
+        return {symbol: (index, length) for index, symbol in enumerate(symbols)}
+    dc_codes, ac_codes = codes(4, dc_symbols), codes(8, ac_symbols)
+
+    def plane(channel):
+        out = []
+        for y in range(0, height, 8):
+            for x in range(0, width, 8):
+                block = []
+                for v in range(8):
+                    for u in range(8):
+                        r, g, b, _ = rows[min(y + v, height - 1)][min(x + u, width - 1)]
+                        value = [0.299 * r + 0.587 * g + 0.114 * b,
+                                 -0.168736 * r - 0.331264 * g + 0.5 * b + 128,
+                                 0.5 * r - 0.418688 * g - 0.081312 * b + 128][channel]
+                        block.append(value - 128)
+                coefficients = []
+                for i in range(64):
+                    fv, fu = i // 8, i % 8
+                    total = sum(block[v * 8 + u] * math.cos((2 * u + 1) * fu * math.pi / 16) *
+                                math.cos((2 * v + 1) * fv * math.pi / 16) for v in range(8) for u in range(8))
+                    scale = (math.sqrt(0.5) if fu == 0 else 1) * (math.sqrt(0.5) if fv == 0 else 1) / 4
+                    coefficients.append(int(round(total * scale / quant[i])))
+                out.append([coefficients[ZIGZAG[k]] for k in range(64)])
+        return out
+    planes = [plane(c) for c in ([0] if gray else [0, 1, 2])]
+
+    class Bits:
+        def __init__(self):
+            self.out, self.value, self.count = bytearray(), 0, 0
+
+        def put(self, value, count):
+            for bit in range(count - 1, -1, -1):
+                self.value = self.value << 1 | (value >> bit & 1)
+                self.count += 1
+                if self.count == 8:
+                    self.out.append(self.value)
+                    if self.value == 0xff:
+                        self.out.append(0)
+                    self.value = self.count = 0
+
+        def finish(self):
+            if self.count:
+                self.put((1 << (8 - self.count)) - 1, 8 - self.count)
+            return bytes(self.out)
+
+    def magnitude(value):
+        size = abs(value).bit_length()
+        return size, value if value >= 0 else value + (1 << size) - 1
+
+    def dc(bits, value, previous):
+        size, extra = magnitude(value - previous)
+        bits.put(*dc_codes[size])
+        bits.put(extra, size)
+
+    def ac(bits, block):
+        zeros = 0
+        last = max([k for k in range(1, 64) if block[k]] or [0])
+        for k in range(1, last + 1):
+            if not block[k]:
+                zeros += 1
+                continue
+            while zeros > 15:
+                bits.put(*ac_codes[0xf0])
+                zeros -= 16
+            size, extra = magnitude(block[k])
+            bits.put(*ac_codes[zeros << 4 | size])
+            bits.put(extra, size)
+            zeros = 0
+        if last < 63:
+            bits.put(*ac_codes[0x00])  # end of block, or a band's EOB run of 1
+
+    def segment(marker, payload):
+        return struct.pack('>BBH', 0xff, marker, len(payload) + 2) + payload
+
+    count = len(planes)
+    data = b'\xff\xd8' + segment(0xe0, b'JFIF\0\x01\x01\0\0\x01\0\x01\0\0')
+    data += segment(0xdb, b'\0' + bytes(quant[ZIGZAG[k]] for k in range(64)))
+    data += segment(0xc2 if progressive else 0xc0, struct.pack('>BHHB', 8, height, width, count) +
+                    b''.join(struct.pack('>BBB', c + 1, 0x11, 0) for c in range(count)))
+    data += segment(0xc4, b'\x00' + bytes(12 if n == 4 else 0 for n in range(1, 17)) + bytes(dc_symbols) +
+                    b'\x10' + bytes(len(ac_symbols) if n == 8 else 0 for n in range(1, 17)) + bytes(ac_symbols))
+
+    def scan(components, start, end, blocks):
+        header = bytes([len(components)]) + b''.join(bytes([c + 1, 0x00]) for c in components)
+        bits, previous = Bits(), [0] * count
+        for index in range(len(planes[0])):
+            for c in components:
+                block = planes[c][index]
+                if start == 0:
+                    dc(bits, block[0], previous[c])
+                    previous[c] = block[0]
+                if blocks:
+                    ac(bits, block)
+        return segment(0xda, header + bytes([start, end, 0])) + bits.finish()
+    if progressive:
+        # the DC scan of every component, then each one's AC band
+        data += scan(range(count), 0, 0, False)
+        for c in range(count):
+            data += scan([c], 1, 63, True)
+    else:
+        data += scan(range(count), 0, 63, True)
+    return data + b'\xff\xd9'
+
+
+def images(seed=13):
+    files = {
+        'textures/synth/raw24.tga': tga(picture(12, 6, seed), 24, ident=b'synth'),
+        'textures/synth/raw32.tga': tga(picture(8, 8, seed + 1), 32),
+        'textures/synth/rle32.tga': tga([[(9, 9, 9, 128)] * 5 + p[5:] for p in picture(16, 8, seed + 2)], 32, rle=True),
+        'textures/synth/rle24.tga': tga([[(40, 50, 60, 255)] * 10] * 2 + picture(10, 3, seed + 3), 24, rle=True),
+        # a top-down origin both builds warn about and do not flip
+        'sprites/synth/topdown.tga': tga(picture(4, 4, seed + 4), 24, top_down=True),
+        'gfx/synth/gray.tga': tga(picture(8, 4, seed + 5), 8, gray=True),
+        # a colormapped TGA, which neither build loads
+        'textures/synth/colormap.tga': tga(picture(4, 2, seed + 6), 8, gray=True, image_type=1, colormap=1),
+        'gfx/synth/palette.pcx': pcx(picture(16, 8, seed + 7), seed + 7),
+        'models/synth/skin24.bmp': bmp(picture(8, 4, seed + 8), 24),
+        'models/synth/skin32.bmp': bmp(picture(6, 3, seed + 9), 32, image_size=False),
+        'menu/synth/indexed.bmp': bmp(picture(8, 4, seed + 10), 8),
+        # a levelshot, as shaders name it: by its .tga name
+        'levelshots/synth_room.jpg': jpeg(picture(16, 16, seed + 11)),
+        'textures/synth/edge.jpg': jpeg(picture(20, 12, seed + 12)),
+        # libjpeg 6 as both trees build it reads neither progressive JPEGs nor,
+        # in retail's LoadJPG, grayscale ones
+        'textures/synth/progressive.jpg': jpeg(picture(16, 8, seed + 13), progressive=True),
+        'textures/synth/gray.jpg': jpeg(picture(8, 8, seed + 14), gray=True),
+    }
+    files['textures/synth/edge.tga'] = files['textures/synth/raw24.tga']
+    return files
+
+
 def write_paks(directory):
     """pak0.pk3 and pak1.pk3; returns the qpaths of the maps that should win."""
     os.makedirs(directory, exist_ok=True)
@@ -829,6 +1073,8 @@ def write_paks(directory):
         pak.writestr('video/synth_movie.roq', roq_movie())
         for qpath, text in sorted(BOTFILES.items()):
             pak.writestr(qpath, text.lstrip('\n').encode())
+        for qpath, data in sorted(images().items()):
+            pak.writestr(qpath, data)
     return sorted(maps) + ['maps/synth_version45.bsp']
 
 

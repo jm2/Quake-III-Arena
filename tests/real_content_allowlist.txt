@@ -82,3 +82,21 @@ botfiles/syn.c chat.*.syn.* "past the message: *" * any #294,#245 Retail grew th
 botfiles/rchat.c chat.*.received "past the message: *" * any #294,#245 Retail grew the received line past its 256 bytes; current stops at the first replacement that does not fit.
 botfiles/rchat.c chat.*.command "not run: the received line ran past the message" * any #294,#245 Only current matches a line that retail grew past the message.
 botfiles/rchat.c chat.*.reply "not run: the received line ran past the message" * any #294,#245 Only current replies to a line that retail grew past the message.
+
+# A colormapped TGA (only the synthetic images have one), which neither
+# build loads: retail raised ERR_DROP and kept the file; current warns and
+# frees it (#472).
+textures/synth/colormap.tga image.load "error 1 LoadTGA: Only type 2 (RGB), 3 (gray), and 10 (RGB) TGA images supported*" "none 0x0" 1 #472 An unsupported TGA is a warning and no image, not ERR_DROP.
+textures/synth/colormap.tga image.load.console none "*WARNING: LoadTGA: textures/synth/colormap.tga is malformed, truncated, unsupported or larger than 16777216 pixels*" 1 #472 An unsupported TGA is a warning and no image, not ERR_DROP.
+textures/synth/colormap.tga image.load.files "open 1 zone 0" "open 0 zone 0" 1 #472 The loader frees the file of a TGA it rejects; retail's ERR_DROP kept it.
+# A progressive JPEG (only the synthetic images have one), which libjpeg 6 as
+# both trees build it does not read: retail's error_exit raised ERR_FATAL and
+# kept the file; current warns, frees it and loads no image (#478). Loaded by
+# its own name and by its .tga name.
+textures/synth/progressive.jpg image.* "error 0 Requested feature was omitted at compile time*" "none 0x0" 2 #478,#43 A JPEG libjpeg rejects is a warning and no image, not ERR_FATAL.
+textures/synth/progressive.jpg image.*.console none "*WARNING: LoadJPG: Requested feature was omitted at compile time (textures/synth/progressive.jpg)*" 2 #478,#43 A JPEG libjpeg rejects is a warning and no image, not ERR_FATAL.
+textures/synth/progressive.jpg image.*.files "open 1 zone 0" "open 0 zone 0" 2 #478,#43 The loader frees the file of a JPEG libjpeg rejects; retail's ERR_FATAL kept it.
+# Retail's LoadJPG kept libjpeg's one byte a pixel for a grayscale JPEG and
+# then wrote four a pixel of alpha into it, past the buffer; current expands
+# gray to opaque RGBA (#76). The harness does not run the baseline on them.
+*.jpg image.* "not run: retail writes RGBA past a grayscale JPEG's buffer" * any #76,#43 Retail overran a grayscale JPEG's buffer; current loads it as gray RGBA.

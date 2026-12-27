@@ -7,9 +7,10 @@
 # count or values are wrong, and a current tree with a changed trace epsilon,
 # the q3dm17 flare fog clamp (#284) reverted, the MD3 frame bounds order
 # check that rejected tag-only models restored (#282), RoQ codebooks of 2x2
-# entries only rejected again (#304), and bot chat's word search and synonym
-# growth back as #66 left them (#294). A shallow clone fetches the baseline
-# commit from origin; without it this fails rather than skips.
+# entries only rejected again (#304), bot chat's word search and synonym
+# growth back as #66 left them (#294), and a TGA decoder that drops alpha.
+# A shallow clone fetches the baseline commit from origin; without it this
+# fails rather than skips.
 set -euo pipefail
 export TMPDIR="${TMPDIR:-/var/tmp}"
 Q3_TEST_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -100,6 +101,14 @@ expect_line "output" "$Q3_TEST_DIR/out/current.txt" 'Rocket Launcher": 1, candid
 # synonyms that would grow a line past the message: retail wrote past it
 expect_line "message end" "$Q3_TEST_DIR/out/baseline.txt" "botfiles/syn.c chat.51.syn.game past the message: length 786"
 expect_allowed "message end" "$Q3_TEST_DIR/synthetic.log" 6 "#294,#245"
+for Q3_KEY in "textures/synth/rle32.tga image.load 16x8 3c2652d9b0f3e329 alpha 12..255 translucent 58 gray 0" \
+        "gfx/synth/palette.pcx image.load 16x8 1acdd18945fe7223 " "models/synth/skin24.bmp image.load 8x4 9c96c20c280609dc " \
+        "menu/synth/indexed.bmp image.load 8x4 28039832ef666662 " "gfx/synth/gray.tga image.load 8x4 01bc6e60f08560a5 " \
+        "levelshots/synth_room.jpg image.astga 16x16 " "textures/synth/edge.jpg image.load 20x12 "; do
+    expect_line "output" "$Q3_TEST_DIR/out/baseline.txt" "$Q3_KEY"
+done
+expect_line "output" "$Q3_TEST_DIR/out/current.txt" "textures/synth/gray.jpg image.load 8x8 "
+expect_allowed "grayscale JPEG" "$Q3_TEST_DIR/synthetic.log" 6 "#76,#43"
 
 # the same outputs against other allow-lists
 Q3_OUT=("$Q3_TEST_DIR/out/baseline.txt" "$Q3_TEST_DIR/out/current.txt")
@@ -133,10 +142,11 @@ expect_failure "no reference" "$Q3_TEST_DIR/noref.log" \
     "${Q3_DRIVER[@]}" --compare "${Q3_OUT[@]}" --allowlist "$Q3_TEST_DIR/noref.txt"
 expect_line "no reference" "$Q3_TEST_DIR/noref.log" "reference must be"
 
-# a current tree that traces differently and has #284, #282, #304 and #294 reverted
+# a current tree that traces differently, has #284, #282, #304 and #294
+# reverted and drops TGA alpha
 Q3_TREE="$Q3_TEST_DIR/tree"
 mkdir -p "$Q3_TREE/code"
-for Q3_DIR in qcommon game cgame ui renderer client botlib; do cp -R "$Q3_TEST_ROOT/code/$Q3_DIR" "$Q3_TREE/code/"; done
+for Q3_DIR in qcommon game cgame ui renderer client botlib jpeg-6; do cp -R "$Q3_TEST_ROOT/code/$Q3_DIR" "$Q3_TREE/code/"; done
 python3 - "$Q3_TREE" <<'EOF'
 import sys
 def change(path, old, new):
@@ -203,6 +213,7 @@ change(chat, '''		if (strlen(str) < strlen(replacement)) break;
        '''		//find the next synonym in the string
 		str = StringContainsWord(str + strlen(str2 ? synonym : replacement), synonym, qfalse);''')
 change(chat, 'BotReplaceSynonymsSized(string, context, size);', 'BotReplaceSynonymsSized(string, context, strlen(string) + 1);')
+change(sys.argv[1] + '/code/renderer/tr_image_tga.c', 'target[3] = bytesPerPixel == 4 ? pixel[3] : 255;', 'target[3] = 255;')
 EOF
 expect_failure "changed tree" "$Q3_TEST_DIR/changed.log" \
     "${Q3_DRIVER[@]}" --synthetic --current-tree "$Q3_TREE" --build-cache "$Q3_CACHE" --output-dir "$Q3_TEST_DIR/changed"
@@ -221,5 +232,8 @@ expect_line "changed tree" "$Q3_TEST_DIR/changed.log" "DIFFERENCE botfiles/bots/
 expect_line "changed tree" "$Q3_CHANGED" "botfiles/syn.c chat.31.contains -1/-1 -1/-1 -1/-1 -1/-1 -1/-1 -1/-1 -1/-1 -1/-1 7/7 7/7 "
 expect_line "changed tree" "$Q3_CHANGED" 'botfiles/syn.c chat.1.syn.game "Sarge\x19: I'"'"'m the team leader"'
 expect_line "changed tree" "$Q3_CHANGED" "botfiles/rchat.c chat.1.command 0"
+# the 32-bit TGAs, raw and run-length, lose their alpha
+expect_line "changed tree" "$Q3_CHANGED" "textures/synth/raw32.tga image.load 8x8 c00adfe6eb59fc89 alpha 255..255 translucent 0"
+expect_line "changed tree" "$Q3_CHANGED" "textures/synth/rle32.tga image.load 16x8 d44490186281d33c alpha 255..255 translucent 0"
 expect_line "changed tree" "$Q3_TEST_DIR/changed.log" "the current tree does not load this content as the baseline does"
 echo "real content equivalence self-tests passed"
