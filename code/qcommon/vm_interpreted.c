@@ -198,6 +198,9 @@ qboolean VM_PrepareInterpreter( vm_t *vm, vmHeader_t *header ) {
 	vm->codeBase = Hunk_Alloc( (vm->codeLength + 1) * sizeof(int) + mapLength, h_high );
 	codeBase = (int *)vm->codeBase;
 	vm->instructionStarts = (byte *)(codeBase + vm->codeLength + 1);
+	// The map only gains bits below, and a stray one would accept a return
+	// into an operand, so clear it here rather than rely on Hunk_Alloc.
+	memset( vm->instructionStarts, 0, mapLength );
 	pc = 0;
 	for ( instruction = 0; instruction < header->instructionCount; instruction++ ) {
 		vm->instructionPointers[instruction] = pc;
