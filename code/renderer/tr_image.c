@@ -828,6 +828,28 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height ) {
 
 
 /*
+The pixels R_FindImageFile decoded, while R_CreateImage uploads them.
+R_CreateImage can end in ERR_DROP (the hunk runs out, MAX_DRAWIMAGES, an image
+too large to upload), which never comes back to free them, so RE_Shutdown,
+which the ERR_DROP path always runs, frees them (R_FreeUploadingImage).
+*/
+static byte	*s_uploadingPic;
+
+/*
+===============
+R_FreeUploadingImage
+===============
+*/
+void R_FreeUploadingImage( void ) {
+	byte	*pic = s_uploadingPic;
+
+	if ( pic ) {
+		s_uploadingPic = NULL;
+		ri.Free( pic );
+	}
+}
+
+/*
 ===============
 R_FindImageFile
 
@@ -887,7 +909,9 @@ image_t	*R_FindImageFile( const char *name, qboolean mipmap, qboolean allowPicmi
     }
 	}
 
+	s_uploadingPic = pic;
 	image = R_CreateImage( ( char * ) name, pic, width, height, mipmap, allowPicmip, glWrapClampMode );
+	s_uploadingPic = NULL;
 	ri.Free( pic );
 	return image;
 }

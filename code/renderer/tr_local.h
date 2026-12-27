@@ -1231,6 +1231,8 @@ void R_LoadPCX( const char *name, byte **pic, int *width, int *height );
 void R_LoadTGA( const char *name, byte **pic, int *width, int *height );
 void R_LoadJPG( const char *name, byte **pic, int *width, int *height );
 image_t		*R_FindImageFile( const char *name, qboolean mipmap, qboolean allowPicmip, int glWrapClampMode );
+// Frees the pixels of an image whose R_CreateImage ended in ERR_DROP (RE_Shutdown).
+void		R_FreeUploadingImage( void );
 
 image_t		*R_CreateImage( const char *name, const byte *pic, int width, int height, qboolean mipmap
 					, qboolean allowPicmip, int wrapClampMode );
@@ -1445,6 +1447,8 @@ srfGridMesh_t *R_SubdividePatchToGrid( int width, int height,
 srfGridMesh_t *R_GridInsertColumn( srfGridMesh_t *grid, int column, int row, vec3_t point, float loderror );
 srfGridMesh_t *R_GridInsertRow( srfGridMesh_t *grid, int row, int column, vec3_t point, float loderror );
 void R_FreeSurfaceGridMesh( srfGridMesh_t *grid );
+// Frees the patch grids a world load that ended in ERR_DROP left in the zone (RE_Shutdown).
+void R_FreeZoneGrids( void );
 
 /*
 ============================================================

@@ -1130,6 +1130,11 @@ void RE_Shutdown( qboolean destroyWindow ) {
 		R_DeleteTextures();
 	}
 
+	// free what a load that ended in ERR_DROP left in the zone, also when
+	// that load was inside R_Init and tr.registered was never set
+	R_FreeZoneGrids();
+	R_FreeUploadingImage();
+
 	R_DoneFreeType();
 
 	// shut down platform specific OpenGL stuff
