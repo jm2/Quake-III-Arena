@@ -41,6 +41,8 @@ function Read-Retro68Versions {
         RETRO68_SUBMODULE = "^\S+ [0-9a-f]{40}$"
         MPW_FILE = "."; MPW_URL = "."; MPW_SHA256 = "^[0-9a-f]{64}$"
         OPENGL_FILE = "."; OPENGL_URL = "."; OPENGL_SHA256 = "^[0-9a-f]{64}$"
+        MPW_ALT_FILE = "."; MPW_ALT_URL = "."; MPW_ALT_SHA256 = "^[0-9a-f]{64}$"
+        OPENGL_ALT_FILE = "."; OPENGL_ALT_URL = "."; OPENGL_ALT_SHA256 = "^[0-9a-f]{64}$"
     }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "$Path is missing; it pins the Retro68 commit and the SDK archives."
@@ -442,58 +444,123 @@ function Test-SitArchive {
     return $false
 }
 
-# Resolve an SDK archive whose SHA-256 matches the pin, as setup_retro68.sh
-# does: tools\<name>, then <name> at the repository root, else a download to
-# tools\<name>.part that becomes tools\<name> only once it matches. Nothing is
-# extracted from a copy that does not match, and no local copy is deleted or
-# overwritten.
-function Resolve-SitArchive {
-    param([string]$Name, [string]$Url, [string]$Sha256)
+# Fetch Url into OutFile. A Macintosh Repository download page
+# (https://www.macintoshrepository.org/download.php?id=N) serves its file only
+# through the page's download form, as in setup_retro68.sh: the form's
+# one-time token is posted back to the form's action on the same site, with
+# the page's cookie, as a browser does.
+function Save-Download {
+    param([string]$Url, [string]$OutFile)
 
-    $Cached = Join-Path "tools" $Name
-    foreach ($Candidate in @($Cached, $Name)) {
-        if ((Test-Path -LiteralPath $Candidate -PathType Leaf) -and (Test-SitArchive $Candidate $Sha256)) {
-            Write-Host "  Using $Candidate (SHA-256 matches retro68-versions.txt)"
-            return $Candidate
-        }
+    if (-not $Url.StartsWith("https://www.macintoshrepository.org/download.php?id=", [StringComparison]::Ordinal)) {
+        Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing
+        return
     }
-    if (Test-Path -LiteralPath $Cached) {
-        Write-Host "Error: no copy of $Name matches its pinned SHA-256." -ForegroundColor Red
-        Write-Host "Replace $Cached with a good copy, or move it away so setup can download one."
-        exit 1
+    $Page = Invoke-WebRequest -Uri $Url -SessionVariable Session -UseBasicParsing
+    $Form = [regex]::Match([string]$Page.Content, '<form id="d_form1" action="([^"]*)".*?</form>',
+        [Text.RegularExpressions.RegexOptions]::Singleline)
+    $Action = $Form.Groups[1].Value.Replace("&amp;", "&")
+    $Token = [regex]::Match($Form.Value, 'name="d" value="([^"]*)"').Groups[1].Value
+    if ($Action -cnotmatch '^https://www\.macintoshrepository\.org/download\.php\?[A-Za-z0-9=&_]+$' -or
+        $Token -cnotmatch '^[A-Za-z0-9+/=]+$') {
+        throw "$Url showed no download form; try again later, or download the file from that page in a browser."
     }
-    $Partial = "$Cached.part"
-    Remove-Item -LiteralPath $Partial -Force -ErrorAction SilentlyContinue
-    Write-Host "Downloading $Name..."
-    Invoke-WebRequest -Uri $Url -OutFile $Partial
-    if (-not (Test-SitArchive $Partial $Sha256)) {
-        Remove-Item -LiteralPath $Partial -Force
-        Write-Host "Error: the download of $Name from $Url was discarded." -ForegroundColor Red
-        Write-Host "Place a copy that matches at the repository root or in tools and run setup again."
-        exit 1
-    }
-    Move-Item -LiteralPath $Partial -Destination $Cached
-    return $Cached
+    Invoke-WebRequest -Uri $Action -Method Post -WebSession $Session -Body @{ d = $Token; via_http = "1" } `
+        -OutFile $OutFile -UseBasicParsing
 }
 
-# Check both archives before extracting either.
-$MpwSit = Resolve-SitArchive $Pins.MPW_FILE $Pins.MPW_URL $Pins.MPW_SHA256
-$OpenGLSit = Resolve-SitArchive $Pins.OPENGL_FILE $Pins.OPENGL_URL $Pins.OPENGL_SHA256
+# Resolve one SDK to an archive whose SHA-256 matches its own pin, as
+# setup_retro68.sh does. Either archive will do (retro68-versions.txt says
+# why): tools\<name>, then <name> at the repository root, for Names[0] and
+# then Names[1]. Nothing is extracted from a copy that does not match, and no
+# local copy is deleted or overwritten, so a tools\ copy of either that does
+# not match stops setup before anything is downloaded. Otherwise Names[0],
+# then Names[1], is downloaded to tools\<name>.part, which becomes
+# tools\<name> only once it matches. Returns the path, and whether it is the
+# alternate (Names[1]).
+function Resolve-SdkArchive {
+    param([string[]]$Names, [string[]]$Urls, [string[]]$Sha256s)
+
+    for ($i = 0; $i -lt 2; $i++) {
+        foreach ($Candidate in @((Join-Path "tools" $Names[$i]), $Names[$i])) {
+            if ((Test-Path -LiteralPath $Candidate -PathType Leaf) -and (Test-SitArchive $Candidate $Sha256s[$i])) {
+                Write-Host "  Using $Candidate (SHA-256 matches retro68-versions.txt)"
+                return [pscustomobject]@{ Path = $Candidate; Alternate = ($i -eq 1) }
+            }
+        }
+    }
+    foreach ($Name in $Names) {
+        $Cached = Join-Path "tools" $Name
+        if (Test-Path -LiteralPath $Cached) {
+            Write-Host "Error: no copy of $($Names[0]) or $($Names[1]) matches its pinned SHA-256." -ForegroundColor Red
+            Write-Host "Replace $Cached with a good copy, or move it away so setup can download one."
+            exit 1
+        }
+    }
+    Write-Host "  No local copy of $($Names[0]) or $($Names[1]); attempting download..."
+    for ($i = 0; $i -lt 2; $i++) {
+        $Cached = Join-Path "tools" $Names[$i]
+        $Partial = "$Cached.part"
+        Remove-Item -LiteralPath $Partial -Force -ErrorAction SilentlyContinue
+        Write-Host "Downloading $($Names[$i])..."
+        try {
+            Save-Download $Urls[$i] $Partial
+        }
+        catch {
+            Remove-Item -LiteralPath $Partial -Force -ErrorAction SilentlyContinue
+            Write-Host "  Could not download $($Names[$i]) from $($Urls[$i]): $($_.Exception.Message)"
+            continue
+        }
+        if (-not (Test-SitArchive $Partial $Sha256s[$i])) {
+            Remove-Item -LiteralPath $Partial -Force
+            Write-Host "  The download of $($Names[$i]) from $($Urls[$i]) was discarded."
+            continue
+        }
+        Move-Item -LiteralPath $Partial -Destination $Cached
+        return [pscustomobject]@{ Path = $Cached; Alternate = ($i -eq 1) }
+    }
+    Write-Host "Error: could not obtain $($Names[0]) or $($Names[1])." -ForegroundColor Red
+    Write-Host "Place either at the repository root or in tools and run setup again."
+    exit 1
+}
+
+# Check both SDKs before extracting either. The OpenGL alternate is a disk
+# image, which ndif_extract.py reads (unar cannot); anything else goes to unar.
+$Mpw = Resolve-SdkArchive @($Pins.MPW_FILE, $Pins.MPW_ALT_FILE) @($Pins.MPW_URL, $Pins.MPW_ALT_URL) `
+    @($Pins.MPW_SHA256, $Pins.MPW_ALT_SHA256)
+$OpenGL = Resolve-SdkArchive @($Pins.OPENGL_FILE, $Pins.OPENGL_ALT_FILE) @($Pins.OPENGL_URL, $Pins.OPENGL_ALT_URL) `
+    @($Pins.OPENGL_SHA256, $Pins.OPENGL_ALT_SHA256)
+$MpwSha256 = if ($Mpw.Alternate) { $Pins.MPW_ALT_SHA256 } else { $Pins.MPW_SHA256 }
+$OpenGLSha256 = if ($OpenGL.Alternate) { $Pins.OPENGL_ALT_SHA256 } else { $Pins.OPENGL_SHA256 }
+if ($OpenGL.Alternate -and -not (Get-Command "python" -ErrorAction SilentlyContinue)) {
+    Write-Host "Error: python is required to extract $($OpenGL.Path) (a disk image)." -ForegroundColor Red
+    Write-Host "Install Python, or use $($Pins.OPENGL_FILE) instead."
+    exit 1
+}
 if (-not (Test-Path $SDK_DEST)) {
     New-Item -ItemType Directory -Path $SDK_DEST | Out-Null
 }
 
-# Extract function using unar (assuming available as checked). The archive is
-# hashed again right before it is extracted, since it was checked before the
-# other one (issue #406).
+# Extract an SDK archive with unar, or a disk image (-DiskImage) with
+# ndif_extract.py, which lays out its files as unar lays out an archive's.
+# The archive is hashed again right before it is extracted, since it was
+# checked before the other one (issue #406).
 function Extract-Site {
-    param($File, $Sha256, $DestDir)
+    param($File, $Sha256, $DestDir, [switch]$DiskImage)
     if (-not (Test-SitArchive $File $Sha256)) {
         Write-Host "Error: $File changed after it was checked; it was not extracted." -ForegroundColor Red
         exit 1
     }
     if (Test-Path $DestDir) { Remove-Item -Recurse -Force $DestDir }
     Write-Host "Extracting $File..."
+    if ($DiskImage) {
+        & python ndif_extract.py $File $DestDir
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Error: ndif_extract.py could not extract $File (exit status $LASTEXITCODE)." -ForegroundColor Red
+            exit 1
+        }
+        return
+    }
     # unar usage: unar -f file.sit -o output_dir
     # we need to be careful with paths in powershell calling binaries
     & unar -f $File -o $DestDir | Out-Null
@@ -504,7 +571,7 @@ function Extract-Site {
 }
 
 # Process MPW
-Extract-Site -File $MpwSit -Sha256 $Pins.MPW_SHA256 -DestDir "tools\temp_mpw"
+Extract-Site -File $Mpw.Path -Sha256 $MpwSha256 -DestDir "tools\temp_mpw"
 $MPW_I_AND_L = Get-ChildItem -Path "tools\temp_mpw" -Recurse -Directory -Filter "Interfaces&Libraries" | Select-Object -First 1
 if ($MPW_I_AND_L) {
     Write-Host "Injecting MPW Interfaces&Libraries..."
@@ -516,7 +583,7 @@ else {
 }
 
 # Process OpenGL
-Extract-Site -File $OpenGLSit -Sha256 $Pins.OPENGL_SHA256 -DestDir "tools\temp_opengl"
+Extract-Site -File $OpenGL.Path -Sha256 $OpenGLSha256 -DestDir "tools\temp_opengl" -DiskImage:$OpenGL.Alternate
 $OGL_LIBS = Get-ChildItem -Path "tools\temp_opengl" -Recurse -Directory -Filter "Libraries" | Select-Object -First 1
 $OGL_HEADERS = Get-ChildItem -Path "tools\temp_opengl" -Recurse -Directory -Filter "Headers" | Select-Object -First 1
 

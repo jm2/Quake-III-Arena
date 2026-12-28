@@ -64,8 +64,22 @@ check for these before they start.
 
 `retro68-versions.txt` pins what `setup_retro68.sh` and `setup_retro68.ps1`
 build the toolchain from (issue #227): Retro68 commit `83b9c8d2c5` (GCC 12.2.0)
-and its `multiversal` submodule, and the SHA-256 of the MPW
-(`MPW_fully_updated.sit`) and OpenGL SDK 1.2 (`OpenGL_SDK_1.2.sit`) archives.
+and its `multiversal` submodule, and the SHA-256 of each SDK archive. Each SDK
+comes from either of two archives, each with its own pin, in any mix:
+
+| SDK | Original (Macintosh Garden) | Alternate (Macintosh Repository) |
+| --- | --- | --- |
+| MPW Universal Interfaces 3.4 | `MPW_fully_updated.sit` | `InterfacesAndLibraries.zip` (item 20277) |
+| OpenGL SDK 1.2 | `OpenGL_SDK_1.2.sit` | `OpenGL_SDK_1.2.img_.bin` (item 20119) |
+
+The Macintosh Garden URLs answered 404 in December 2026. The alternates do not
+hold the same bytes as the originals: the zip is MPW's `Interfaces&Libraries`
+folder, and the `.img_.bin` is Apple's Disk Copy 6 (NDIF) image of the OpenGL
+SDK volume. They are accepted because a toolchain set up from them
+cross-builds both products (`build_mac.sh --team-arena`) with no new
+warnings. unar extracts the zip. It cannot open the disk image, so `ndif_extract.py` lays out
+its files and resource forks as unar would; that needs `python3`
+(`setup_retro68.ps1`: `python`), and only for that image.
 
 - A fresh setup clones Retro68 into `tools/Retro68-src.partial`, checks out
   the pinned commit and its submodules, and renames the clone to
@@ -79,12 +93,16 @@ and its `multiversal` submodule, and the SHA-256 of the MPW
   an installed toolchain or builds unar). To build the pinned toolchain, move
   `tools/Retro68-src`, `tools/Retro68-build` and `tools/Retro68-work` aside
   and run setup again.
-- Setup looks for each archive in `tools/`, then at the repository root, and
-  otherwise downloads it to `tools/<name>.part`. It extracts neither archive
-  until both match their pinned SHA-256, and hashes each again right before
-  extracting it. A local copy that does not match (truncated, damaged, empty
-  or another file) is reported and left in place; a download that does not
-  match is discarded.
+- For each SDK, setup looks for the original in `tools/`, then at the
+  repository root, then for the alternate in the same places. Otherwise it
+  downloads the original, and if that fails or does not match, the
+  alternate, each to `tools/<name>.part`. A Macintosh Repository URL is that
+  site's download page, and setup posts the page's download form as a
+  browser does. Setup extracts neither SDK until both match their pins, and
+  hashes each archive again right before extracting it. A local copy that
+  does not match (truncated, damaged, empty or another file) is reported and
+  left in place, and one in `tools/` stops setup before anything is
+  downloaded; a download that does not match is discarded.
 - On Windows without `unar`, `setup_retro68.ps1` builds it from XADMaster and
   universal-detector at pinned commits.
 

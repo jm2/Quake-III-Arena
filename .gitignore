@@ -4,6 +4,8 @@ release_mac/
 baseq3/
 missionpack/
 *.sit
+# The MPW SDK alternate (retro68-versions.txt), dropped at the repo root.
+InterfacesAndLibraries.zip
 *.hqx
 *.img
 *.dmg

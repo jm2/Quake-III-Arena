@@ -3,13 +3,14 @@
 # downloaded, and never needs hfsutils.
 #
 # Every case runs setup_retro68.sh in a scratch copy of the repository with a
-# controlled PATH: stub cmake, git, bison, flex, makeinfo, unar, ruby, sleep,
-# g++ and uname, then links to the host's other programs except wget, wget2,
-# curl and every hfsutils program (hmount, hcopy, hformat, ...). Retro68 is
-# checked out at the pinned commit (stub git), its build-toolchain.bash is a
-# stub that installs MakeImport and the prepared include directory, and the
-# SDK archives are small fixtures whose SHA-256s replace the pinned ones in
-# the scratch retro68-versions.txt. Their URLs point at downloads.invalid.
+# controlled PATH: stub cmake, git, bison, flex, makeinfo, unar, python3,
+# ruby, sleep, g++ and uname, then links to the host's other programs except
+# wget, wget2, curl and every hfsutils program (hmount, hcopy, hformat, ...).
+# Retro68 is checked out at the pinned commit (stub git), its
+# build-toolchain.bash is a stub that installs MakeImport and the prepared
+# include directory, and the SDK archives are small fixtures whose SHA-256s
+# replace the pinned ones in the scratch retro68-versions.txt. Their URLs
+# point at downloads.invalid.
 #
 #   - Both archives cached (in tools/ or at the repository root): setup runs
 #     to the end and says nothing about wget or hfsutils.
@@ -18,6 +19,16 @@
 #   - Neither archive cached: the same, for the first archive it needs.
 #   - With a stub wget (it copies a fixture; nothing real is downloaded),
 #     wget is called only for the archives that are not cached.
+#
+# Each SDK may come from its original archive or its alternate (MPW_ALT_*,
+# OPENGL_ALT_*), each with its own fixture and pin, in any mix:
+#   - An alternate cached in place of its original is used; the OpenGL one
+#     goes to ndif_extract.py (a stub python3 here), the MPW one to unar.
+#   - With both cached, the original is used.
+#   - A tools/ copy of either that matches no pin stops setup before any
+#     download.
+#   - When the original cannot be downloaded, its alternate is, and both
+#     names appear in the wget diagnostic when neither is cached.
 #
 # Q3_SCRIPTS_UNDER_TEST (default: the repository root) names the directory
 # whose setup_retro68.sh is tested, so a modified copy can be checked against
@@ -44,6 +55,10 @@ Q3_MPW_FILE="$(q3_version MPW_FILE)"
 Q3_OPENGL_FILE="$(q3_version OPENGL_FILE)"
 Q3_MPW_URL="https://downloads.invalid/mpw/$Q3_MPW_FILE"
 Q3_OPENGL_URL="https://downloads.invalid/opengl/$Q3_OPENGL_FILE"
+Q3_MPW_ALT_FILE="$(q3_version MPW_ALT_FILE)"
+Q3_OPENGL_ALT_FILE="$(q3_version OPENGL_ALT_FILE)"
+Q3_MPW_ALT_URL="https://downloads.invalid/mpw-alt/$Q3_MPW_ALT_FILE"
+Q3_OPENGL_ALT_URL="https://downloads.invalid/opengl-alt/$Q3_OPENGL_ALT_FILE"
 
 q3_sha256() {
     if command -v sha256sum > /dev/null 2>&1; then
@@ -95,10 +110,16 @@ make_setup_root() {
 
     echo "MPW Golden Master fixture" > "$root/fixtures/$Q3_MPW_FILE"
     echo "OpenGL SDK fixture" > "$root/fixtures/$Q3_OPENGL_FILE"
+    echo "MPW Interfaces&Libraries alternate fixture" > "$root/fixtures/$Q3_MPW_ALT_FILE"
+    echo "OpenGL SDK disk image alternate fixture" > "$root/fixtures/$Q3_OPENGL_ALT_FILE"
     sed -e "s|^MPW_SHA256=.*|MPW_SHA256=$(q3_sha256 "$root/fixtures/$Q3_MPW_FILE")|" \
         -e "s|^OPENGL_SHA256=.*|OPENGL_SHA256=$(q3_sha256 "$root/fixtures/$Q3_OPENGL_FILE")|" \
         -e "s|^MPW_URL=.*|MPW_URL=$Q3_MPW_URL|" \
         -e "s|^OPENGL_URL=.*|OPENGL_URL=$Q3_OPENGL_URL|" \
+        -e "s|^MPW_ALT_SHA256=.*|MPW_ALT_SHA256=$(q3_sha256 "$root/fixtures/$Q3_MPW_ALT_FILE")|" \
+        -e "s|^OPENGL_ALT_SHA256=.*|OPENGL_ALT_SHA256=$(q3_sha256 "$root/fixtures/$Q3_OPENGL_ALT_FILE")|" \
+        -e "s|^MPW_ALT_URL=.*|MPW_ALT_URL=$Q3_MPW_ALT_URL|" \
+        -e "s|^OPENGL_ALT_URL=.*|OPENGL_ALT_URL=$Q3_OPENGL_ALT_URL|" \
         "$Q3_VERSIONS" > "$root/retro68-versions.txt"
 
     for tool in cmake bison flex makeinfo ruby sleep; do
@@ -148,6 +169,21 @@ esac
 STUB
     } > "$root/stubs/unar"
 
+    # python3 ndif_extract.py IMAGE DEST: the OpenGL SDK's layout, as the
+    # real ndif_extract.py writes it from the disk image.
+    {
+        printf '#!/bin/bash\necho "python3 $*" >> %q\n' "$root/logs/python.log"
+        cat <<'STUB'
+[ "$1" = ndif_extract.py ] || exit 1
+out="$3"
+mkdir -p "$out/OpenGL_SDK_1.2/Libraries" "$out/OpenGL_SDK_1.2/Headers"
+: > "$out/OpenGL_SDK_1.2/Libraries/OpenGLLibraryStub"
+: > "$out/OpenGL_SDK_1.2/Libraries/OpenGLLibraryStub.rsrc"
+echo gl > "$out/OpenGL_SDK_1.2/Headers/gl.h"
+echo agl > "$out/OpenGL_SDK_1.2/Headers/agl.h"
+STUB
+    } > "$root/stubs/python3"
+
     # build-toolchain.bash --prefix=DIR installs MakeImport and the prepared
     # include directory.
     {
@@ -171,7 +207,7 @@ out="" prev=""
 for arg; do [ "$prev" = "-O" ] && out="$arg"; prev="$arg"; done
 url="${!#}"
 echo "wget $url" >> "$root/logs/wget.log"
-cp "$root/fixtures/${url##*/}" "$out"
+cp "$root/fixtures/${url##*/}" "$out" 2> /dev/null || exit 8
 STUB
     } > "$root/wget-stub/wget"
     chmod +x "$root/stubs/"* "$root/wget-stub/wget" "$root/tools/Retro68-src/build-toolchain.bash"
@@ -199,10 +235,12 @@ run_setup() {
 }
 
 # expect_complete NAME ROOT WGET_URL...: setup ran to the end, without a
-# word about wget or hfsutils, extracted both archives, and called wget for
-# exactly the URLs given.
+# word about wget or hfsutils, extracted both SDKs (from the archives
+# $Q3_EXTRACTED names, if set: the MPW one with unar, the OpenGL one with
+# unar or, for its alternate, ndif_extract.py), and called wget for exactly
+# the URLs given.
 expect_complete() {
-    local name="$1" root="$2" problems="" url want got
+    local name="$1" root="$2" problems="" url want got mpw opengl
     shift 2
     [ "$Q3_STATUS" -eq 0 ] || problems="$problems; exit status $Q3_STATUS"
     grep -q -F "Retro68 Re-Build Complete!" "$Q3_OUT" || problems="$problems; setup did not finish"
@@ -210,8 +248,18 @@ expect_complete() {
         problems="$problems; output mentions wget or hfsutils:$(grep -i -e wget -e hfsutils -e hmount "$Q3_OUT" |
             sed 's/^/ [/; s/$/]/' | tr -d '\n')"
     fi
-    [ "$(grep -c '^unar ' "$root/logs/unar.log" 2> /dev/null)" = 2 ] ||
-        problems="$problems; both archives were not extracted"
+    got="$(cat "$root/logs/unar.log" "$root/logs/python.log" 2> /dev/null | grep -c -e '^unar ' -e '^python3 ')"
+    [ "$got" = 2 ] || problems="$problems; $got extractions, expected 2"
+    if [ -n "${Q3_EXTRACTED:-}" ]; then
+        read -r mpw opengl <<< "$Q3_EXTRACTED"
+        grep -q -x -F "unar -q -f $mpw -o tools/temp_mpw" "$root/logs/unar.log" 2> /dev/null ||
+            problems="$problems; MPW was not extracted from $mpw"
+        if [ "${opengl##*/}" = "$Q3_OPENGL_ALT_FILE" ]; then
+            grep -q -x -F "python3 ndif_extract.py $opengl tools/temp_opengl" "$root/logs/python.log" 2> /dev/null
+        else
+            grep -q -x -F "unar -q -f $opengl -o tools/temp_opengl" "$root/logs/unar.log" 2> /dev/null
+        fi || problems="$problems; the OpenGL SDK was not extracted from $opengl"
+    fi
     [ -s "$root/tools/Retro68-build/powerpc-apple-macos/include/gl.h" ] &&
         [ -s "$root/tools/Retro68-src/InterfacesAndLibraries/SharedLibraries/libOpenGLLibraryStub.a" ] ||
         problems="$problems; the prepared OpenGL files were not installed"
@@ -227,20 +275,21 @@ expect_complete() {
     fi
 }
 
-# expect_needs_wget NAME ROOT FILE: setup stopped without wget, naming FILE
-# (and no other archive) as the one to cache, and changed nothing.
+# expect_needs_wget NAME ROOT FILE ALT_FILE: setup stopped without wget,
+# naming FILE and its alternate ALT_FILE (and no other SDK) as the ones to
+# cache, and changed nothing.
 expect_needs_wget() {
-    local name="$1" root="$2" file="$3" problems="" other
+    local name="$1" root="$2" file="$3" alt="$4" problems="" other
     [ "$Q3_STATUS" -eq 1 ] || problems="$problems; exit status $Q3_STATUS, expected 1"
-    grep -q -F "No local copy of $file; attempting download..." "$Q3_OUT" ||
-        problems="$problems; no 'No local copy of $file' message"
-    grep -q -F "Error: wget is required only when $file is not cached." "$Q3_OUT" ||
-        problems="$problems; no wget diagnostic for $file"
-    grep -q -F "Place it at the repo root or in tools/, or install wget." "$Q3_OUT" ||
-        problems="$problems; no hint to cache $file or install wget"
+    grep -q -F "No local copy of $file or $alt; attempting download..." "$Q3_OUT" ||
+        problems="$problems; no 'No local copy of $file or $alt' message"
+    grep -q -F "Error: wget is required only when neither $file nor $alt is cached." "$Q3_OUT" ||
+        problems="$problems; no wget diagnostic for $file and $alt"
+    grep -q -F "Place either at the repo root or in tools/, or install wget." "$Q3_OUT" ||
+        problems="$problems; no hint to cache $file or $alt, or install wget"
     for other in "$Q3_MPW_FILE" "$Q3_OPENGL_FILE"; do
         [ "$other" = "$file" ] && continue
-        if grep -q -F -e "wget is required only when $other" -e "No local copy of $other" "$Q3_OUT"; then
+        if grep -q -F -e "only when neither $other" -e "No local copy of $other" "$Q3_OUT"; then
             problems="$problems; the cached $other was reported as missing"
         fi
     done
@@ -249,9 +298,11 @@ expect_needs_wget() {
     if grep -q -i -e hfsutils -e hmount "$Q3_OUT"; then
         problems="$problems; output mentions hfsutils"
     fi
-    [ ! -e "$root/logs/unar.log" ] || problems="$problems; an archive was extracted"
+    [ ! -e "$root/logs/unar.log" ] && [ ! -e "$root/logs/python.log" ] ||
+        problems="$problems; an archive was extracted"
     [ ! -e "$root/logs/build-toolchain.log" ] || problems="$problems; the toolchain build started"
-    [ ! -e "$root/tools/$file.part" ] || problems="$problems; tools/$file.part was left behind"
+    [ ! -e "$root/tools/$file.part" ] && [ ! -e "$root/tools/$alt.part" ] ||
+        problems="$problems; a .part file was left behind"
     if [ -z "$problems" ]; then
         pass "$name"
     else
@@ -301,12 +352,14 @@ expect_complete "both archives cached, wget installed: wget is never called" "$R
 make_setup_root "$ROOT"
 cache "$ROOT" tools "$Q3_MPW_FILE"
 run_setup "$ROOT"
-expect_needs_wget "only the MPW archive cached: setup asks for wget or $Q3_OPENGL_FILE" "$ROOT" "$Q3_OPENGL_FILE"
+expect_needs_wget "only the MPW archive cached: setup asks for wget or $Q3_OPENGL_FILE" "$ROOT" \
+    "$Q3_OPENGL_FILE" "$Q3_OPENGL_ALT_FILE"
 
 make_setup_root "$ROOT"
 cache "$ROOT" root "$Q3_OPENGL_FILE"
 run_setup "$ROOT"
-expect_needs_wget "only the OpenGL archive cached: setup asks for wget or $Q3_MPW_FILE" "$ROOT" "$Q3_MPW_FILE"
+expect_needs_wget "only the OpenGL archive cached: setup asks for wget or $Q3_MPW_FILE" "$ROOT" \
+    "$Q3_MPW_FILE" "$Q3_MPW_ALT_FILE"
 
 make_setup_root "$ROOT"
 cache "$ROOT" tools "$Q3_MPW_FILE"
@@ -323,12 +376,103 @@ expect_complete "only the OpenGL archive cached, wget installed: only the MPW ar
 # --- Uncached: wget is needed. ---
 make_setup_root "$ROOT"
 run_setup "$ROOT"
-expect_needs_wget "no archive cached: setup asks for wget or $Q3_MPW_FILE" "$ROOT" "$Q3_MPW_FILE"
+expect_needs_wget "no archive cached: setup asks for wget or $Q3_MPW_FILE" "$ROOT" \
+    "$Q3_MPW_FILE" "$Q3_MPW_ALT_FILE"
 
 make_setup_root "$ROOT"
 run_setup "$ROOT" wget
 expect_complete "no archive cached, wget installed: both archives are downloaded" \
     "$ROOT" "$Q3_MPW_URL" "$Q3_OPENGL_URL"
+
+# --- The alternates: either archive of each SDK will do. ---
+Q3_EXTRACTED="tools/$Q3_MPW_ALT_FILE tools/$Q3_OPENGL_ALT_FILE"
+make_setup_root "$ROOT"
+cache "$ROOT" tools "$Q3_MPW_ALT_FILE" "$Q3_OPENGL_ALT_FILE"
+run_setup "$ROOT"
+expect_complete "both alternates cached in tools/: setup completes from them" "$ROOT"
+
+Q3_EXTRACTED="$Q3_MPW_ALT_FILE $Q3_OPENGL_ALT_FILE"
+make_setup_root "$ROOT"
+cache "$ROOT" root "$Q3_MPW_ALT_FILE" "$Q3_OPENGL_ALT_FILE"
+run_setup "$ROOT"
+expect_complete "both alternates cached at the repository root: setup completes from them" "$ROOT"
+
+Q3_EXTRACTED="tools/$Q3_MPW_FILE $Q3_OPENGL_ALT_FILE"
+make_setup_root "$ROOT"
+cache "$ROOT" tools "$Q3_MPW_FILE"
+cache "$ROOT" root "$Q3_OPENGL_ALT_FILE"
+run_setup "$ROOT"
+expect_complete "MPW original and OpenGL alternate cached: setup mixes the sets" "$ROOT"
+
+Q3_EXTRACTED="tools/$Q3_MPW_ALT_FILE tools/$Q3_OPENGL_FILE"
+make_setup_root "$ROOT"
+cache "$ROOT" tools "$Q3_MPW_ALT_FILE" "$Q3_OPENGL_FILE"
+run_setup "$ROOT"
+expect_complete "MPW alternate and OpenGL original cached: setup mixes the sets" "$ROOT"
+
+Q3_EXTRACTED="$Q3_MPW_FILE tools/$Q3_OPENGL_FILE"
+make_setup_root "$ROOT"
+cache "$ROOT" tools "$Q3_MPW_ALT_FILE" "$Q3_OPENGL_ALT_FILE" "$Q3_OPENGL_FILE"
+cache "$ROOT" root "$Q3_MPW_FILE"
+run_setup "$ROOT"
+expect_complete "an original and its alternate both cached: the original is used" "$ROOT"
+
+# A tools/ copy that matches no pin is reported and stops setup, as for the
+# original archives, even when the other archive could be downloaded.
+make_setup_root "$ROOT"
+cache "$ROOT" tools "$Q3_OPENGL_FILE"
+echo "damaged" > "$ROOT/tools/$Q3_MPW_ALT_FILE"
+run_setup "$ROOT" wget
+Q3_PROBLEMS=""
+[ "$Q3_STATUS" -eq 1 ] || Q3_PROBLEMS="$Q3_PROBLEMS; exit status $Q3_STATUS, expected 1"
+grep -q -F "tools/$Q3_MPW_ALT_FILE does not match the SHA-256 pinned in retro68-versions.txt" "$Q3_OUT" ||
+    Q3_PROBLEMS="$Q3_PROBLEMS; the damaged copy was not reported"
+grep -q -F "Error: no copy of $Q3_MPW_FILE or $Q3_MPW_ALT_FILE matches its pinned SHA-256." "$Q3_OUT" ||
+    Q3_PROBLEMS="$Q3_PROBLEMS; no 'no copy matches' error"
+[ ! -e "$ROOT/logs/wget.log" ] || Q3_PROBLEMS="$Q3_PROBLEMS; wget was called"
+[ ! -e "$ROOT/logs/unar.log" ] && [ ! -e "$ROOT/logs/python.log" ] ||
+    Q3_PROBLEMS="$Q3_PROBLEMS; an archive was extracted"
+[ "$(cat "$ROOT/tools/$Q3_MPW_ALT_FILE")" = damaged ] || Q3_PROBLEMS="$Q3_PROBLEMS; the damaged copy was changed"
+if [ -z "$Q3_PROBLEMS" ]; then
+    pass "a damaged alternate in tools/: setup stops before downloading anything"
+else
+    fail "a damaged alternate in tools/: setup stops before downloading anything" "${Q3_PROBLEMS#; }"
+fi
+
+# The originals cannot be downloaded (the stub wget has no fixture for them).
+Q3_EXTRACTED="tools/$Q3_MPW_ALT_FILE tools/$Q3_OPENGL_ALT_FILE"
+make_setup_root "$ROOT"
+rm "$ROOT/fixtures/$Q3_MPW_FILE" "$ROOT/fixtures/$Q3_OPENGL_FILE"
+run_setup "$ROOT" wget
+expect_complete "no archive cached, originals not downloadable: the alternates are downloaded" \
+    "$ROOT" "$Q3_MPW_URL" "$Q3_MPW_ALT_URL" "$Q3_OPENGL_URL" "$Q3_OPENGL_ALT_URL"
+grep -q -F "Could not download $Q3_MPW_FILE from $Q3_MPW_URL." "$Q3_OUT" &&
+    grep -q -F "Could not download $Q3_OPENGL_FILE from $Q3_OPENGL_URL." "$Q3_OUT" &&
+    pass "a failed download of an original is reported before its alternate is tried" ||
+    fail "a failed download of an original is reported before its alternate is tried"
+
+Q3_EXTRACTED="tools/$Q3_MPW_ALT_FILE tools/$Q3_OPENGL_FILE"
+make_setup_root "$ROOT"
+cache "$ROOT" tools "$Q3_OPENGL_FILE"
+echo "another archive" > "$ROOT/fixtures/$Q3_MPW_FILE"
+run_setup "$ROOT" wget
+expect_complete "a download of an original that does not match: its alternate is downloaded" \
+    "$ROOT" "$Q3_MPW_URL" "$Q3_MPW_ALT_URL"
+grep -q -F "The download of $Q3_MPW_FILE from $Q3_MPW_URL was discarded." "$Q3_OUT" &&
+    [ ! -e "$ROOT/tools/$Q3_MPW_FILE" ] && [ ! -e "$ROOT/tools/$Q3_MPW_FILE.part" ] &&
+    pass "the download that did not match was discarded" ||
+    fail "the download that did not match was discarded"
+
+make_setup_root "$ROOT"
+rm "$ROOT/fixtures/$Q3_MPW_FILE" "$ROOT/fixtures/$Q3_MPW_ALT_FILE"
+cache "$ROOT" tools "$Q3_OPENGL_FILE"
+run_setup "$ROOT" wget
+grep -q -F "Error: could not obtain $Q3_MPW_FILE or $Q3_MPW_ALT_FILE." "$Q3_OUT" && [ "$Q3_STATUS" -eq 1 ] &&
+    [ ! -e "$ROOT/logs/unar.log" ] && [ ! -e "$ROOT/logs/build-toolchain.log" ] &&
+    [ -z "$(find "$ROOT/tools" -maxdepth 1 -name '*.part*')" ] &&
+    pass "neither MPW archive downloadable: setup stops before extracting anything" ||
+    fail "neither MPW archive downloadable: setup stops before extracting anything"
+Q3_EXTRACTED=""
 
 if [ "$Q3_FAILED" -ne 0 ]; then
     echo "setup_retro68.sh offline tests FAILED"
