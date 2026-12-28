@@ -1104,7 +1104,7 @@ class NdifExtractTests(unittest.TestCase):
             status = ndif_extract.main([str(image), str(temp / "out")])
         files = {}
         if (temp / "out").exists():
-            files = {str(path.relative_to(temp / "out")): path.read_bytes()
+            files = {path.relative_to(temp / "out").as_posix(): path.read_bytes()
                      for path in sorted((temp / "out").rglob("*")) if path.is_file()}
         return status, files, out.getvalue() + err.getvalue()
 
