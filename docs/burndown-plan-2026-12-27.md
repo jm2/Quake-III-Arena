@@ -37,6 +37,20 @@ Found along the way:
   alignment check). Filed as #605, and draft PR #606 aligns them. PR #187
   addressed part of it and was closed unmerged.
 
+## Outcome, 2026-12-28
+
+- The pinned Macintosh Garden URLs of both SDK archives answered 404. Macintosh
+  Repository holds copies of both SDKs, as a zip and a disk image. They are not
+  byte-identical to the pinned `.sit` files. The maintainer accepted them because a
+  toolchain set up from them cross-builds both products correctly. Draft PR #607
+  lets setup use either archive for each SDK, each pinned by its own SHA-256.
+- With that toolchain, a cloud session cross-built `master` `d0388f7` and the engine
+  drafts #596, #601, #602 and #606. Both products built for each, and none adds a
+  warning. #596 removes `master`'s four `R_LerpTag` warnings (two per product). The
+  ledger's "Current evidence" now has the new sizes (gap 6 below).
+- Still open from the table above: #602's count with Retro68's GCC, the two workflow
+  pushes, the CI secrets, the demo license, and Phases 2 and 4.
+
 ## Summary
 
 The code is written for seven of the nine issues. Most of what is left is runs
@@ -48,7 +62,10 @@ still need real engineering.
 The decision that unblocks the most is where CI gets the Apple SDK archives
 (#334). Until CI can cross-build, every engine PR needs someone's local Retro68
 toolchain. Cloud agent sessions have no toolchain, and they cannot build one:
-the archives' host refuses scripted downloads with HTTP 418.
+the archives' host refuses scripted downloads with HTTP 418. (On 2026-12-28 the
+pinned URLs answered 404 instead. Draft PR #607 lets setup use the Macintosh
+Repository copies, and a cloud session then built the toolchain: see the
+2026-12-28 outcome above.)
 
 ## Where each issue stands
 
@@ -106,6 +123,9 @@ Apple's Universal Interfaces and OpenGL SDK.
   secret: fork PRs get no secrets, so they can restore the cache but cannot
   read it. Turn on approval for workflow runs from outside contributors too.
 - Alternative: a self-hosted runner that runs only for pushes and same-repo PRs.
+- Since 2026-12-28 (#607): the job could download the SDKs' public Macintosh
+  Repository copies instead, so the mirror secret becomes optional. The cache
+  still holds Apple's SDKs, so its encryption still matters.
 - Not recommended: leaving #334 with no data source. It is the only CI check
   that builds the shipping product, and without it no cloud agent can
   cross-build an engine change.
