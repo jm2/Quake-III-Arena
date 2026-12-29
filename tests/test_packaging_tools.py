@@ -1151,6 +1151,24 @@ class NdifExtractTests(unittest.TestCase):
         with self.assertRaisesRegex(ndif_extract.ImageError, "before the chunk"):
             ndif_extract.adc_decompress(b"\x80a\x40\x00\x05")
 
+    def test_adc_copy_distances_need_their_high_bits(self):
+        # adc_compress only copies the byte before, so its distances never use
+        # a long copy's high byte or a short copy's code bits 0-1. These streams
+        # do: 300 literal bytes, then a 4-byte copy from 300 back (offset 0x12b).
+        # data[0:4] and data[256:260] differ, so dropping either high part
+        # copies the wrong bytes.
+        data = bytes((i * 7 + 3) % 251 for i in range(300))
+        self.assertNotEqual(data[0:4], data[256:260])
+        literals = b"".join(bytes([0x80 | (len(run) - 1)]) + run
+                            for run in (data[0:128], data[128:256], data[256:300]))
+        for label, copy, past in (("long", b"\x40\x01\x2b", b"\x40\x01\x2c"),
+                                  ("short", b"\x05\x2b", b"\x05\x2c")):
+            with self.subTest(label):
+                self.assertEqual(ndif_extract.adc_decompress(literals + copy), data + data[0:4])
+                # offset 0x12c is 301 back, one byte before the chunk's start
+                with self.assertRaisesRegex(ndif_extract.ImageError, "before the chunk"):
+                    ndif_extract.adc_decompress(literals + past)
+
     def test_refuses_what_it_cannot_lay_out(self):
         def collide():
             sdk = HfsPlusVolume()
@@ -1161,6 +1179,12 @@ class NdifExtractTests(unittest.TestCase):
         def unsafe():
             sdk = HfsPlusVolume()
             sdk.file(sdk.folder(2, ".."), "escape", b"x")
+            return ndif_macbinary(sdk.volume())
+
+        def drive():
+            sdk = HfsPlusVolume()
+            sdk.file(2, "GL_gl.h", b"header")
+            sdk.file(2, "D:escape", b"x")
             return ndif_macbinary(sdk.volume())
 
         def outside():
@@ -1175,14 +1199,26 @@ class NdifExtractTests(unittest.TestCase):
             "an extent outside the volume": (outside, "outside the volume"),
             "a fork's .rsrc over a file": (collide, "two files would be written"),
             "a folder named ..": (unsafe, "unsafe file name"),
+            "a name Windows reads as a drive": (drive, "unsafe file name 'D:escape'"),
         }
         for label, (make, message) in cases.items():
             with self.subTest(label):
                 status, files, output = self.extract(make())
                 self.assertEqual(status, 1, output)
                 self.assertIn(message, output)
-                if label in ("a fork's .rsrc over a file", "a folder named .."):
+                if label in ("a fork's .rsrc over a file", "a folder named ..",
+                             "a name Windows reads as a drive"):
                     self.assertEqual(files, {})
+
+    def test_output_names(self):
+        # os.path.join("C:\\out", "D:escape") is "D:escape" on Windows, so a name
+        # with a drive or share would be written outside DEST there.
+        for name in ("D:escape", "c:", "\\\\server\\share", "..", "", "a\0b"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ndif_extract.ImageError, "unsafe file name"):
+                    ndif_extract.output_name(name)
+        self.assertEqual(ndif_extract.output_name("OpenGL:1.2"), "OpenGL:1.2")
+        self.assertEqual(ndif_extract.output_name("GL/gl.h"), "GL_gl.h")
 
     def test_a_chunk_fills_its_sectors(self):
         def bcem(length):
