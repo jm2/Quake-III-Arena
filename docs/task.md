@@ -1,6 +1,6 @@
 # Quake III Arena Mac OS 9 burndown ledger
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 
 This is the authoritative continuation ledger. It lists every tracked GitHub
 issue exactly once as a checkbox entry, grouped into burndown sections that
@@ -69,13 +69,14 @@ and its evidence links, is archived unchanged in
   `83b9c8d2c5`): `Quake3.pef` 3,154,435 bytes and `Quake3_TeamArena.pef` 3,388,133
   bytes. There are two compiler warnings in each product, `-Wstringop-overflow` in
   `R_LerpTag`; draft PR #596 removes them. That build, on 2026-12-28, used a toolchain
-  set up from the Macintosh Repository copies of the Apple SDKs (draft PR #607),
+  set up from the Macintosh Repository copies of the Apple SDKs (#607),
   not the pinned `.sit` archives.
 - The pinned Macintosh Garden URLs of both SDK archives (`retro68-versions.txt`)
-  answered 404 on 2026-12-28, so a fresh `setup_retro68.sh` on `master` stops at the
-  SDK step unless both `.sit` files are already cached. Draft PR #607 lets setup use,
-  for each SDK, either the original or its Macintosh Repository copy, each pinned by
-  its own SHA-256. With it, a cloud session sets up the toolchain and cross-builds.
+  answered 404 on 2026-12-28. Since #607 (merged 2026-12-29), setup uses, for each
+  SDK, either the original or its Macintosh Repository copy, each pinned by its own
+  SHA-256, and downloads the copy when the original fails. A cloud session sets up
+  the toolchain this way and cross-builds. `setup_retro68.ps1`'s download has run
+  only under PowerShell 7 on Linux, not on Windows.
 - All CI checks pass at `12fa1103`. They run the 265 host regression runners with
   GCC and Clang, and on 32-bit big-endian PowerPC Linux.
 
@@ -154,7 +155,7 @@ Close the gaps that let the September regressions through.
 - [x] [#224 — CI never builds the PPC product or tests any 32-bit big-endian configuration](https://github.com/jm2/Quake-III-Arena/issues/224) — **medium**; 32-bit big-endian CI; PR #335 merged; the PPC product build criterion moved to #334.
 - [x] [#29 — Modern CVE coverage has no auditable provenance or regression matrix](https://github.com/jm2/Quake-III-Arena/issues/29) — **assurance gate**; CVE provenance and regression matrix; PR #572 merged.
 - [x] [#276 — Code comments and plan cite CVE ids that belong to unrelated products or other bugs](https://github.com/jm2/Quake-III-Arena/issues/276) — **informational**; CVE ids in comments that belong to other products; PR #572 merged.
-- [ ] [#334 — CI never compiles the Retro68 PPC product (follow-up to #224)](https://github.com/jm2/Quake-III-Arena/issues/334) — **medium**; CI never compiles the Retro68 PPC product (base and Team Arena); draft PR #505 waits on its update (merge with master, a cold-run fix, encrypted caches) being pushed, then on the `RETRO68_SDK_MIRROR` and `RETRO68_CACHE_KEY` secrets; once draft PR #607 lands, the job could download the SDKs' Macintosh Repository copies in place of the mirror.
+- [ ] [#334 — CI never compiles the Retro68 PPC product (follow-up to #224)](https://github.com/jm2/Quake-III-Arena/issues/334) — **medium**; CI never compiles the Retro68 PPC product (base and Team Arena); draft PR #505 waits on its update (merge with master, a cold-run fix, encrypted caches) being pushed, then on the `RETRO68_SDK_MIRROR` and `RETRO68_CACHE_KEY` secrets; since #607 merged, the job could download the SDKs' Macintosh Repository copies in place of the mirror.
 - [x] [#333 — LongSwap shifts a byte into the int sign bit (undefined behaviour) on every big-endian swap](https://github.com/jm2/Quake-III-Arena/issues/333) — **low**; `LongSwap` shifted a byte into the `int` sign bit (undefined behavior) on every big-endian swap; found by the ppc32 big-endian CI; PR #343 merged.
 - [x] [#395 — Add printf format attributes to engine and module print/format functions and build with -Werror=format](https://github.com/jm2/Quake-III-Arena/issues/395) — **low**; no printf format attributes, so format/argument mismatches such as #390 and #394 compile silently; build with `-Werror=format`.
 
@@ -334,8 +335,6 @@ Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). Every entry 
   adds a warning; #596 removes the four `R_LerpTag` ones. Whether that is enough to mark them
   ready, or they wait on a build from the pinned archives, is the maintainer's call.
 - #602 still needs its instruction count made with Retro68's GCC.
-- Review draft PR #607, which restores a fresh setup now that the pinned SDK URLs
-  are dead.
 - Once #606 merges, #603's chat harness can drop `-fno-sanitize=alignment`.
 - Pushes this session's token can't make, because they change workflows: #505's
   update, and #598's CI job.

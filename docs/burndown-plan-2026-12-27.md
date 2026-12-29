@@ -42,8 +42,9 @@ Found along the way:
 - The pinned Macintosh Garden URLs of both SDK archives answered 404. Macintosh
   Repository holds copies of both SDKs, as a zip and a disk image. They are not
   byte-identical to the pinned `.sit` files. The maintainer accepted them because a
-  toolchain set up from them cross-builds both products correctly. Draft PR #607
-  lets setup use either archive for each SDK, each pinned by its own SHA-256.
+  toolchain set up from them cross-builds both products correctly. #607, merged on
+  2026-12-29, lets setup use either archive for each SDK, each pinned by its own
+  SHA-256.
 - With that toolchain, a cloud session cross-built `master` `d0388f7` and the engine
   drafts #596, #601, #602 and #606. Both products built for each, and none adds a
   warning. #596 removes `master`'s four `R_LerpTag` warnings (two per product). The
@@ -63,7 +64,7 @@ The decision that unblocks the most is where CI gets the Apple SDK archives
 (#334). Until CI can cross-build, every engine PR needs someone's local Retro68
 toolchain. Cloud agent sessions have no toolchain, and they cannot build one:
 the archives' host refuses scripted downloads with HTTP 418. (On 2026-12-28 the
-pinned URLs answered 404 instead. Draft PR #607 lets setup use the Macintosh
+pinned URLs answered 404 instead. #607 lets setup use the Macintosh
 Repository copies, and a cloud session then built the toolchain: see the
 2026-12-28 outcome above.)
 
