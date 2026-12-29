@@ -1286,29 +1286,53 @@ expect "setup_retro68.sh rejects a tampered OpenGL alternate" 1 \
 check "setup_retro68.sh extracted, built and moved nothing for a tampered alternate" \
     rejected_before_extraction "$ROOT"
 
-# The original cannot be downloaded (the stub wget fails for it), so the
-# alternate is, through its page's form: the token is posted URL-encoded.
-make_setup_root "$ROOT"
-use_alternate "$ROOT" MPW
-mv "$ROOT/tools/$Q3_MPW_ALT_FILE" "$ROOT/alt.zip"
-{
-    printf '#!/bin/bash\necho "wget $*" >> %q\nalt=%q page=%q action=%q\n' \
-        "$ROOT/wget.called" "$ROOT/alt.zip" "$Q3_ALT_PAGE" "$Q3_ALT_ACTION"
-    cat <<'EOF'
-out=""; prev=""; post=""
-for arg in "$@"; do [ "$prev" = "-O" ] && out="$arg"; [ "$arg" = --post-data ] && post=1; prev="$arg"; done
+# form_wget_stub ROOT FORM: a stub wget that fails for the original MPW
+# archive and serves the alternate's download page, with a session cookie
+# in --save-cookies. FORM is "form" for the page's download form, or "none"
+# for a page without one. The file comes back only for a POST to the form's
+# action that sends that cookie back with --load-cookies.
+form_wget_stub() {
+    {
+        printf '#!/bin/bash\necho "wget $*" >> %q\nalt=%q page=%q action=%q form=%q\n' \
+            "$1/wget.called" "$1/alt.zip" "$Q3_ALT_PAGE" "$Q3_ALT_ACTION" "$2"
+        cat <<'EOF'
+out=""; prev=""; post=""; save=""; load=""
+for arg in "$@"; do
+    case "$prev" in
+        -O) out="$arg" ;;
+        --post-data) post="$arg" ;;
+        --save-cookies) save="$arg" ;;
+        --load-cookies) load="$arg" ;;
+    esac
+    prev="$arg"
+done
 url="${!#}"
-if [ "$url" = "$page" ]; then
-    printf '<form id="d_form1" action="%s" method="POST">\n<input type="hidden" name="d" value="ab+c/d=" />\n</form>\n' \
-        "$(printf '%s' "$action" | sed 's/&/\&amp;/g')" > "$out"
-elif [ "$url" = "$action" ] && [ -n "$post" ]; then
+if [ "$url" = "$page" ] && [ -n "$save" ]; then
+    printf 'www.macintoshrepository.org\tFALSE\t/\tTRUE\t0\tsession\tfixture\n' > "$save"
+    if [ "$form" = form ]; then
+        printf '<form id="d_form1" action="%s" method="POST">\n<input type="hidden" name="d" value="ab+c/d=" />\n</form>\n' \
+            "$(printf '%s' "$action" | sed 's/&/\&amp;/g')" > "$out"
+    else
+        printf '<html><body>The download server is busy.</body></html>\n' > "$out"
+    fi
+elif [ "$url" = "$action" ] && [ -n "$post" ] && [ -n "$load" ] &&
+        grep -q "$(printf 'session\tfixture')" "$load"; then
     cp "$alt" "$out"
 else
     exit 8
 fi
 EOF
-} > "$ROOT/stubs/wget"
-chmod +x "$ROOT/stubs/wget"
+    } > "$1/stubs/wget"
+    chmod +x "$1/stubs/wget"
+}
+
+# The original cannot be downloaded (the stub wget fails for it), so the
+# alternate is, through its page's form: the token is posted URL-encoded,
+# with the page's cookie.
+make_setup_root "$ROOT"
+use_alternate "$ROOT" MPW
+mv "$ROOT/tools/$Q3_MPW_ALT_FILE" "$ROOT/alt.zip"
+form_wget_stub "$ROOT" form
 run_setup "$ROOT"
 expect "setup_retro68.sh downloads the MPW alternate through its page's form" 42 \
     "Could not download $Q3_MPW_FILE from" "resuming with --skip-thirdparty"
@@ -1317,6 +1341,24 @@ check "setup_retro68.sh posted the form's token URL-encoded and kept only the ma
         cmp -s "$1/alt.zip" "$1/tools/$2" && [ -z "$(find "$1/tools" -maxdepth 1 -name "*.part*")" ] &&
         grep -q -x -F "unar -q -f tools/$2 -o tools/temp_mpw" "$1/unar.called"' \
     _ "$ROOT" "$Q3_MPW_ALT_FILE" "$Q3_ALT_ACTION"
+
+# A page with no download form: setup says so, posts nothing, and stops
+# before extracting anything, since neither MPW archive could be had.
+make_setup_root "$ROOT"
+use_alternate "$ROOT" MPW
+mv "$ROOT/tools/$Q3_MPW_ALT_FILE" "$ROOT/alt.zip"
+form_wget_stub "$ROOT" none
+run_setup "$ROOT"
+expect "setup_retro68.sh reports a download page with no form" 1 \
+    "$Q3_ALT_PAGE showed no download form" "Could not download $Q3_MPW_ALT_FILE from" \
+    "could not obtain $Q3_MPW_FILE or $Q3_MPW_ALT_FILE"
+check "setup_retro68.sh posted, extracted and left nothing for a page with no form" \
+    bash -c 'grep -q -F -e "--save-cookies tools/$2.part.cookies" "$1/wget.called" &&
+        ! grep -q -F -e "--post-data" "$1/wget.called" &&
+        [ -z "$(find "$1/tools" -maxdepth 1 -name "*.part*")" ] && [ ! -e "$1/tools/$2" ]' \
+    _ "$ROOT" "$Q3_MPW_ALT_FILE"
+check "setup_retro68.sh extracted and built nothing for a page with no form" \
+    rejected_before_extraction "$ROOT"
 
 # fresh_setup_root ROOT: tools/ holds only the SDK archives.
 fresh_setup_root() {
@@ -1805,6 +1847,9 @@ function Invoke-WebRequest {
     Add-Content -LiteralPath $env:Q3_WEB_LOG "$Method $Uri$Posted"
     if ($Uri -ceq $env:Q3_WEB_PAGE) {
         Set-Variable -Name $SessionVariable -Value "page-session" -Scope 1
+        if ($env:Q3_WEB_NO_FORM) {
+            return [pscustomobject]@{ Content = "<html><body>The download server is busy.</body></html>" }
+        }
         return [pscustomobject]@{ Content = '<form id="d_form1" action="' + $env:Q3_WEB_ACTION.Replace("&", "&amp;") +
             '" method="POST">' + "`n" + '<input type="hidden" name="d" value="ab+c/d=" />' + "`n</form>" }
     }
@@ -1815,11 +1860,17 @@ function Invoke-WebRequest {
     throw "Response status code does not indicate success: 404 (Not Found)."
 }
 EOF
-    Q3_STATUS=0
-    (cd "$ROOT" && unset CXXFLAGS && TMPDIR="$Q3_CHECK_TMP" PATH="$ROOT/stubs:$PATH" \
-        Q3_WEB_LOG="$ROOT/web.called" Q3_WEB_PAGE="$Q3_ALT_PAGE" Q3_WEB_ACTION="$Q3_ALT_ACTION" \
-        Q3_WEB_FILE="$ROOT/alt.zip" pwsh -NoProfile -NonInteractive \
-        -Command '. ./web-stub.ps1; & ./setup_retro68.ps1; exit $LASTEXITCODE') > "$Q3_OUT" 2>&1 || Q3_STATUS=$?
+    # run_ps_web_setup ROOT [NO_FORM]: run setup_retro68.ps1 with that stub; a
+    # NO_FORM of 1 makes the page come without a download form.
+    run_ps_web_setup() {
+        Q3_STATUS=0
+        (cd "$1" && unset CXXFLAGS && TMPDIR="$Q3_CHECK_TMP" PATH="$1/stubs:$PATH" \
+            Q3_WEB_LOG="$1/web.called" Q3_WEB_PAGE="$Q3_ALT_PAGE" Q3_WEB_ACTION="$Q3_ALT_ACTION" \
+            Q3_WEB_FILE="$1/alt.zip" Q3_WEB_NO_FORM="${2:-}" pwsh -NoProfile -NonInteractive \
+            -Command '. ./web-stub.ps1; & ./setup_retro68.ps1; exit $LASTEXITCODE') > "$Q3_OUT" 2>&1 ||
+            Q3_STATUS=$?
+    }
+    run_ps_web_setup "$ROOT"
     expect "setup_retro68.ps1 downloads the MPW alternate through its page's form" 1 \
         "Could not download $Q3_MPW_FILE from" "404 (Not Found)" "Build failed."
     check "setup_retro68.ps1 posted the form's token with the page's session and kept the matching download" \
@@ -1827,6 +1878,25 @@ EOF
             cmp -s "$1/alt.zip" "$1/tools/$2" && [ -z "$(find "$1/tools" -maxdepth 1 -name "*.part*")" ] &&
             grep -q -F "unar -f tools/$2 -o tools" "$1/unar.called"' \
         _ "$ROOT" "$Q3_MPW_ALT_FILE" "$Q3_ALT_ACTION"
+
+    # The same page with no download form: setup says so, posts nothing,
+    # and stops before extracting anything.
+    Q3_STUB=$(cat "$ROOT/web-stub.ps1")
+    make_ps_setup_root "$ROOT"
+    use_alternate "$ROOT" MPW
+    mv "$ROOT/tools/$Q3_MPW_ALT_FILE" "$ROOT/alt.zip"
+    ps_broken_toolchain "$ROOT"
+    printf '%s\n' "$Q3_STUB" > "$ROOT/web-stub.ps1"
+    run_ps_web_setup "$ROOT" 1
+    expect "setup_retro68.ps1 reports a download page with no form" 1 \
+        "$Q3_ALT_PAGE showed no download form" "Could not download $Q3_MPW_ALT_FILE from" \
+        "could not obtain $Q3_MPW_FILE or $Q3_MPW_ALT_FILE"
+    check "setup_retro68.ps1 posted, extracted and built nothing for a page with no form" \
+        bash -c 'grep -q -x -F "Get $3" "$1/web.called" && ! grep -q "^Post " "$1/web.called" &&
+            [ ! -e "$1/tools/$2" ] && [ -z "$(find "$1/tools" -maxdepth 1 -name "*.part*")" ]' \
+        _ "$ROOT" "$Q3_MPW_ALT_FILE" "$Q3_ALT_PAGE"
+    check "setup_retro68.ps1 extracted and built nothing for a page with no form" \
+        rejected_before_extraction "$ROOT"
 
     # Issue #406: an existing checkout with a missing, other or conflicted
     # submodule stops setup_retro68.ps1 too; nothing updates it.
