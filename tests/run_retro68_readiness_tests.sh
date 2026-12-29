@@ -36,6 +36,11 @@
 # failed fresh clone leaves nothing behind, an archive is hashed again right
 # before it is extracted, and setup_retro68.ps1 checks the pin before it
 # accepts a toolchain or builds unar (at pinned commits).
+# The SDK alternates (MPW_ALT_*, OPENGL_ALT_* in retro68-versions.txt): either
+# archive of an SDK is accepted against its own pin, in any mix; the OpenGL
+# disk image goes to ndif_extract.py; a tampered alternate is rejected like an
+# original; and a Macintosh Repository URL is downloaded through its page's
+# form (stub wget, and a stub Invoke-WebRequest for setup_retro68.ps1).
 # Issue #231: the scripts work from any directory, report missing programs
 # (xxd is no longer one) before they start, and stop on a failing tool.
 # Issue #232: the configured build compiles only what it links, every tracked
@@ -92,6 +97,8 @@ Q3_PIN_URL="$(q3_version RETRO68_URL)"
 Q3_PIN_SUBMODULES="$(q3_version RETRO68_SUBMODULE)"
 Q3_MPW_FILE="$(q3_version MPW_FILE)"
 Q3_OPENGL_FILE="$(q3_version OPENGL_FILE)"
+Q3_MPW_ALT_FILE="$(q3_version MPW_ALT_FILE)"
+Q3_OPENGL_ALT_FILE="$(q3_version OPENGL_ALT_FILE)"
 Q3_UPSTREAM=1111111111111111111111111111111111111111
 Q3_UPSTREAM_SUB=2222222222222222222222222222222222222222
 
@@ -1049,14 +1056,15 @@ versions_well_formed() {
     while IFS= read -r line; do
         [[ $line =~ ^[^[:space:]]+\ [0-9a-f]{40}$ ]] || return 1
     done <<< "$Q3_PIN_SUBMODULES"
-    for key in MPW_SHA256 OPENGL_SHA256; do
+    for key in MPW_SHA256 OPENGL_SHA256 MPW_ALT_SHA256 OPENGL_ALT_SHA256; do
         [[ $(q3_version "$key") =~ ^[0-9a-f]{64}$ ]] || return 1
     done
-    for key in MPW_FILE MPW_URL OPENGL_FILE OPENGL_URL; do
+    for key in MPW_FILE MPW_URL OPENGL_FILE OPENGL_URL \
+               MPW_ALT_FILE MPW_ALT_URL OPENGL_ALT_FILE OPENGL_ALT_URL; do
         [ -n "$(q3_version "$key")" ] || return 1
     done
 }
-check "retro68-versions.txt pins a full commit, its submodules and both archive digests" \
+check "retro68-versions.txt pins a full commit, its submodules and every archive digest" \
     versions_well_formed
 
 # The stub checkout at DIR is at the pinned commit and submodules.
@@ -1069,7 +1077,8 @@ at_pinned_commit() {
 # moved aside.
 rejected_before_extraction() {
     local root="$1"
-    [ ! -e "$root/unar.called" ] && [ ! -e "$root/build-toolchain.called" ] &&
+    [ ! -e "$root/unar.called" ] && [ ! -e "$root/python.called" ] &&
+        [ ! -e "$root/build-toolchain.called" ] &&
         [ ! -e "$root/tools/temp_mpw" ] && [ ! -e "$root/tools/temp_opengl" ] &&
         [ -z "$(find "$root/tools" -maxdepth 1 -name 'Retro68-*.*-*')" ]
 }
@@ -1174,7 +1183,7 @@ break_cc1 "$ROOT/tools/Retro68-build"
 run_setup "$ROOT"
 expect "setup_retro68.sh rejects a tampered MPW archive" 1 \
     "tools/$Q3_MPW_FILE does not match the SHA-256 pinned in retro68-versions.txt" \
-    "no copy of $Q3_MPW_FILE matches its pinned SHA-256"
+    "no copy of $Q3_MPW_FILE or $Q3_MPW_ALT_FILE matches its pinned SHA-256"
 check "setup_retro68.sh extracted, built and moved nothing for a tampered archive" \
     rejected_before_extraction "$ROOT"
 
@@ -1220,6 +1229,95 @@ check "setup_retro68.sh extracted the matching download from tools/" \
     bash -c 'cmp -s "$1/good.sit" "$1/tools/$2" && [ ! -e "$1/tools/$2.part" ] &&
         grep -q -F "unar -q -f tools/$2 " "$1/unar.called"' _ "$ROOT" "$Q3_MPW_FILE"
 
+# use_alternate ROOT KEY: tools/ holds the alternate archive of the KEY (MPW
+# or OPENGL) SDK, pinned by its digest, in place of the original; python3 and
+# python are stubs of ndif_extract.py that lay out the OpenGL SDK.
+use_alternate() {
+    local root="$1" file alt tool
+    file="$(q3_version "$2_FILE")"
+    alt="$(q3_version "$2_ALT_FILE")"
+    rm -f "$root/tools/$file"
+    echo "$2 alternate archive" > "$root/tools/$alt"
+    set_version "$root" "$2_ALT_SHA256" "$(q3_sha256 "$root/tools/$alt")"
+    for tool in python3 python; do
+        {
+            # printf, not echo: the ps1 passes tools\temp_opengl, and the
+            # echo of /bin/sh may read \t as a tab.
+            printf '#!/bin/sh\nlog=%q\n' "$root/python.called"
+            cat <<'EOF'
+printf 'python %s\n' "$*" >> "$log"
+[ "$1" = ndif_extract.py ] || exit 1
+out=$(printf '%s' "$3" | tr '\\' /)
+mkdir -p "$out/OpenGL_SDK_1.2/Libraries" "$out/OpenGL_SDK_1.2/Headers"
+: > "$out/OpenGL_SDK_1.2/Libraries/OpenGLLibraryStub"
+: > "$out/OpenGL_SDK_1.2/Libraries/OpenGLLibraryStub.rsrc"
+: > "$out/OpenGL_SDK_1.2/Headers/gl.h"
+EOF
+        } > "$root/stubs/$tool"
+        chmod +x "$root/stubs/$tool"
+    done
+}
+
+# The Macintosh Repository download page of the MPW alternate, and the action
+# of its download form.
+Q3_ALT_PAGE="$(q3_version MPW_ALT_URL)"
+Q3_ALT_ACTION="https://www.macintoshrepository.org/download.php?u=0&id=${Q3_ALT_PAGE##*id=}&go=1"
+
+# The alternates: either archive of an SDK will do, each checked against its
+# own pin; the OpenGL disk image goes to ndif_extract.py, the rest to unar.
+make_setup_root "$ROOT"
+use_alternate "$ROOT" MPW
+use_alternate "$ROOT" OPENGL
+run_setup "$ROOT"
+expect "setup_retro68.sh uses the alternate SDK archives" 42 \
+    "Using tools/$Q3_MPW_ALT_FILE (SHA-256 matches" "Using tools/$Q3_OPENGL_ALT_FILE (SHA-256 matches"
+check "setup_retro68.sh extracted the MPW alternate with unar and the OpenGL image with ndif_extract.py" \
+    bash -c '[ "$(cat "$1/unar.called")" = "unar -q -f tools/$2 -o tools/temp_mpw" ] &&
+        [ "$(cat "$1/python.called")" = "python ndif_extract.py tools/$3 tools/temp_opengl" ]' \
+    _ "$ROOT" "$Q3_MPW_ALT_FILE" "$Q3_OPENGL_ALT_FILE"
+
+make_setup_root "$ROOT"
+use_alternate "$ROOT" OPENGL
+echo "tampered" >> "$ROOT/tools/$Q3_OPENGL_ALT_FILE"
+run_setup "$ROOT"
+expect "setup_retro68.sh rejects a tampered OpenGL alternate" 1 \
+    "tools/$Q3_OPENGL_ALT_FILE does not match the SHA-256 pinned in retro68-versions.txt" \
+    "no copy of $Q3_OPENGL_FILE or $Q3_OPENGL_ALT_FILE matches its pinned SHA-256"
+check "setup_retro68.sh extracted, built and moved nothing for a tampered alternate" \
+    rejected_before_extraction "$ROOT"
+
+# The original cannot be downloaded (the stub wget fails for it), so the
+# alternate is, through its page's form: the token is posted URL-encoded.
+make_setup_root "$ROOT"
+use_alternate "$ROOT" MPW
+mv "$ROOT/tools/$Q3_MPW_ALT_FILE" "$ROOT/alt.zip"
+{
+    printf '#!/bin/bash\necho "wget $*" >> %q\nalt=%q page=%q action=%q\n' \
+        "$ROOT/wget.called" "$ROOT/alt.zip" "$Q3_ALT_PAGE" "$Q3_ALT_ACTION"
+    cat <<'EOF'
+out=""; prev=""; post=""
+for arg in "$@"; do [ "$prev" = "-O" ] && out="$arg"; [ "$arg" = --post-data ] && post=1; prev="$arg"; done
+url="${!#}"
+if [ "$url" = "$page" ]; then
+    printf '<form id="d_form1" action="%s" method="POST">\n<input type="hidden" name="d" value="ab+c/d=" />\n</form>\n' \
+        "$(printf '%s' "$action" | sed 's/&/\&amp;/g')" > "$out"
+elif [ "$url" = "$action" ] && [ -n "$post" ]; then
+    cp "$alt" "$out"
+else
+    exit 8
+fi
+EOF
+} > "$ROOT/stubs/wget"
+chmod +x "$ROOT/stubs/wget"
+run_setup "$ROOT"
+expect "setup_retro68.sh downloads the MPW alternate through its page's form" 42 \
+    "Could not download $Q3_MPW_FILE from" "resuming with --skip-thirdparty"
+check "setup_retro68.sh posted the form's token URL-encoded and kept only the matching download" \
+    bash -c 'grep -q -F -e "--post-data d=ab%2Bc%2Fd%3D&via_http=1 -O tools/$2.part $3" "$1/wget.called" &&
+        cmp -s "$1/alt.zip" "$1/tools/$2" && [ -z "$(find "$1/tools" -maxdepth 1 -name "*.part*")" ] &&
+        grep -q -x -F "unar -q -f tools/$2 -o tools/temp_mpw" "$1/unar.called"' \
+    _ "$ROOT" "$Q3_MPW_ALT_FILE" "$Q3_ALT_ACTION"
+
 # fresh_setup_root ROOT: tools/ holds only the SDK archives.
 fresh_setup_root() {
     make_setup_root "$1"
@@ -1233,7 +1331,7 @@ make_setup_root "$ROOT"
 run_setup "$ROOT"
 expect "setup_retro68.sh rejects an empty MPW archive" 1 \
     "tools/$Q3_MPW_FILE does not match the SHA-256" ", 0 bytes" \
-    "no copy of $Q3_MPW_FILE matches its pinned SHA-256"
+    "no copy of $Q3_MPW_FILE or $Q3_MPW_ALT_FILE matches its pinned SHA-256"
 check "setup_retro68.sh left the empty archive in place and extracted nothing" \
     bash -c '[ -f "$1/tools/$2" ] && [ ! -s "$1/tools/$2" ] && [ ! -e "$1/unar.called" ]' \
     _ "$ROOT" "$Q3_MPW_FILE"
@@ -1653,7 +1751,7 @@ EOF
     run_ps_setup "$ROOT"
     expect "setup_retro68.ps1 rejects a tampered MPW archive" 1 \
         "$Q3_MPW_FILE does not match the SHA-256 pinned in retro68-versions.txt" \
-        "no copy of $Q3_MPW_FILE matches its pinned SHA-256"
+        "no copy of $Q3_MPW_FILE or $Q3_MPW_ALT_FILE matches its pinned SHA-256"
     check "setup_retro68.ps1 extracted, built and renamed nothing for a tampered archive" \
         rejected_before_extraction "$ROOT"
 
@@ -1666,6 +1764,69 @@ EOF
         "$Q3_OPENGL_FILE does not match the SHA-256" ", 5 bytes"
     check "setup_retro68.ps1 extracted neither archive when one was truncated" \
         rejected_before_extraction "$ROOT"
+
+    # The alternates, as in setup_retro68.sh.
+    make_ps_setup_root "$ROOT"
+    use_alternate "$ROOT" MPW
+    use_alternate "$ROOT" OPENGL
+    ps_broken_toolchain "$ROOT"
+    run_ps_setup "$ROOT"
+    expect "setup_retro68.ps1 uses the alternate SDK archives" 1 \
+        "Using tools/$Q3_MPW_ALT_FILE (SHA-256 matches" "Using tools/$Q3_OPENGL_ALT_FILE (SHA-256 matches" \
+        "Build failed."
+    check "setup_retro68.ps1 extracted the MPW alternate with unar and the OpenGL image with ndif_extract.py" \
+        bash -c '[ "$(grep -c . "$1/unar.called")" = 1 ] &&
+            grep -q -F "unar -f tools/$2 -o tools" "$1/unar.called" &&
+            [ "$(cat "$1/python.called")" = "python ndif_extract.py tools/$3 tools\temp_opengl" ]' \
+        _ "$ROOT" "$Q3_MPW_ALT_FILE" "$Q3_OPENGL_ALT_FILE"
+
+    make_ps_setup_root "$ROOT"
+    use_alternate "$ROOT" OPENGL
+    echo "tampered" >> "$ROOT/tools/$Q3_OPENGL_ALT_FILE"
+    ps_broken_toolchain "$ROOT"
+    run_ps_setup "$ROOT"
+    expect "setup_retro68.ps1 rejects a tampered OpenGL alternate" 1 \
+        "$Q3_OPENGL_ALT_FILE does not match the SHA-256 pinned in retro68-versions.txt" \
+        "no copy of $Q3_OPENGL_FILE or $Q3_OPENGL_ALT_FILE matches its pinned SHA-256"
+    check "setup_retro68.ps1 extracted, built and renamed nothing for a tampered alternate" \
+        rejected_before_extraction "$ROOT"
+
+    # A stub Invoke-WebRequest, defined before the script runs: the original
+    # is not found, and the alternate's page serves its download form.
+    make_ps_setup_root "$ROOT"
+    use_alternate "$ROOT" MPW
+    mv "$ROOT/tools/$Q3_MPW_ALT_FILE" "$ROOT/alt.zip"
+    ps_broken_toolchain "$ROOT"
+    cat > "$ROOT/web-stub.ps1" <<'EOF'
+function Invoke-WebRequest {
+    param([string]$Uri, [string]$OutFile, [string]$Method = "Get", $Body, [string]$SessionVariable,
+        $WebSession, [switch]$UseBasicParsing)
+    $Posted = if ($Body) { " d=$($Body.d) via_http=$($Body.via_http) session=$WebSession" } else { "" }
+    Add-Content -LiteralPath $env:Q3_WEB_LOG "$Method $Uri$Posted"
+    if ($Uri -ceq $env:Q3_WEB_PAGE) {
+        Set-Variable -Name $SessionVariable -Value "page-session" -Scope 1
+        return [pscustomobject]@{ Content = '<form id="d_form1" action="' + $env:Q3_WEB_ACTION.Replace("&", "&amp;") +
+            '" method="POST">' + "`n" + '<input type="hidden" name="d" value="ab+c/d=" />' + "`n</form>" }
+    }
+    if ($Uri -ceq $env:Q3_WEB_ACTION -and $Method -ceq "Post") {
+        Copy-Item -LiteralPath $env:Q3_WEB_FILE -Destination $OutFile
+        return
+    }
+    throw "Response status code does not indicate success: 404 (Not Found)."
+}
+EOF
+    Q3_STATUS=0
+    (cd "$ROOT" && unset CXXFLAGS && TMPDIR="$Q3_CHECK_TMP" PATH="$ROOT/stubs:$PATH" \
+        Q3_WEB_LOG="$ROOT/web.called" Q3_WEB_PAGE="$Q3_ALT_PAGE" Q3_WEB_ACTION="$Q3_ALT_ACTION" \
+        Q3_WEB_FILE="$ROOT/alt.zip" pwsh -NoProfile -NonInteractive \
+        -Command '. ./web-stub.ps1; & ./setup_retro68.ps1; exit $LASTEXITCODE') > "$Q3_OUT" 2>&1 || Q3_STATUS=$?
+    expect "setup_retro68.ps1 downloads the MPW alternate through its page's form" 1 \
+        "Could not download $Q3_MPW_FILE from" "404 (Not Found)" "Build failed."
+    check "setup_retro68.ps1 posted the form's token with the page's session and kept the matching download" \
+        bash -c 'grep -q -x -F "Post $3 d=ab+c/d= via_http=1 session=page-session" "$1/web.called" &&
+            cmp -s "$1/alt.zip" "$1/tools/$2" && [ -z "$(find "$1/tools" -maxdepth 1 -name "*.part*")" ] &&
+            grep -q -F "unar -f tools/$2 -o tools" "$1/unar.called"' \
+        _ "$ROOT" "$Q3_MPW_ALT_FILE" "$Q3_ALT_ACTION"
 
     # Issue #406: an existing checkout with a missing, other or conflicted
     # submodule stops setup_retro68.ps1 too; nothing updates it.
@@ -2160,19 +2321,23 @@ else
     echo "SKIP: no Retro68 git checkout at $Q3_REAL_SRC"
 fi
 
-# The SDK archives next to the real toolchain or at the repository root.
+# The SDK archives next to the real toolchain or at the repository root:
+# for each SDK, its original or its alternate, each against its own pin.
 for Q3_KEY in MPW OPENGL; do
-    Q3_FILE="$(q3_version "${Q3_KEY}_FILE")"
     Q3_FOUND=""
-    for Q3_PATH in "$(dirname "$Q3_REAL")/$Q3_FILE" "$(dirname "$(dirname "$Q3_REAL")")/$Q3_FILE"; do
-        [ -f "$Q3_PATH" ] || continue
-        Q3_FOUND="$Q3_PATH"
-        Q3_LINK="$(q3_sha256 "$Q3_PATH")"
-        Q3_PROBLEM=""
-        [ "$Q3_LINK" = "$(q3_version "${Q3_KEY}_SHA256")" ] || Q3_PROBLEM="its SHA-256 is $Q3_LINK"
-        real_pin "$Q3_PATH matches ${Q3_KEY}_SHA256" "$Q3_PROBLEM"
+    for Q3_SET in "" _ALT; do
+        Q3_FILE="$(q3_version "${Q3_KEY}${Q3_SET}_FILE")"
+        for Q3_PATH in "$(dirname "$Q3_REAL")/$Q3_FILE" "$(dirname "$(dirname "$Q3_REAL")")/$Q3_FILE"; do
+            [ -f "$Q3_PATH" ] || continue
+            Q3_FOUND="$Q3_PATH"
+            Q3_LINK="$(q3_sha256 "$Q3_PATH")"
+            Q3_PROBLEM=""
+            [ "$Q3_LINK" = "$(q3_version "${Q3_KEY}${Q3_SET}_SHA256")" ] || Q3_PROBLEM="its SHA-256 is $Q3_LINK"
+            real_pin "$Q3_PATH matches ${Q3_KEY}${Q3_SET}_SHA256" "$Q3_PROBLEM"
+        done
     done
-    [ -n "$Q3_FOUND" ] || echo "SKIP: no $Q3_FILE next to $Q3_REAL or at the repository root"
+    [ -n "$Q3_FOUND" ] || echo "SKIP: no $(q3_version "${Q3_KEY}_FILE") or $(q3_version "${Q3_KEY}_ALT_FILE")" \
+        "next to $Q3_REAL or at the repository root"
 done
 
 if [ "$Q3_FAILED" -ne 0 ]; then
