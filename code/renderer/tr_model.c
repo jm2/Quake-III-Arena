@@ -517,14 +517,16 @@ int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFram
 	model_t		*model;
 
 	model = R_GetModelByHandle( handle );
-	if ( !model->md3[0] ) {
-		AxisClear( tag->axis );
-		VectorClear( tag->origin );
-		return qfalse;
+	// A model without MD3 data and a missing tag share one exit. With two
+	// exits, as retail had, GCC 12's code hoisting gave both AxisClear calls
+	// &tag->axis[0], the address VectorNormalize takes below, and
+	// -Wstringop-overflow warned that AxisClear writes 36 bytes into that
+	// 12-byte row.
+	start = end = NULL;
+	if ( model->md3[0] ) {
+		start = R_GetTag( model->md3[0], startFrame, tagName );
+		end = R_GetTag( model->md3[0], endFrame, tagName );
 	}
-
-	start = R_GetTag( model->md3[0], startFrame, tagName );
-	end = R_GetTag( model->md3[0], endFrame, tagName );
 	if ( !start || !end ) {
 		AxisClear( tag->axis );
 		VectorClear( tag->origin );

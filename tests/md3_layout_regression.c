@@ -150,10 +150,18 @@ static void Golden( int frames, int tags, int surfaces, int vertices, int triang
 	}
 }
 
+/** A failed R_LerpTag returns qfalse with a zero origin and the identity axis, whatever the orientation held. */
+static int Cleared( qhandle_t handle, int startFrame, int endFrame, const char *name ) {
+	static const orientation_t cleared={{0,0,0},{{1,0,0},{0,1,0},{0,0,1}}};
+	orientation_t orientation; memset(&orientation,0x7f,sizeof(orientation));
+	return !R_LerpTag(&orientation,handle,startFrame,endFrame,0.5f,name) && !memcmp(&orientation,&cleared,sizeof(cleared));
+}
+
 /** Issue #244: q3data hand models are tag-only, with cleared bounds (mins 99999, maxs -99999). */
 static void TagOnly( void ) {
 	static const char *names[]={"tag_flash","tag_weapon","tag_barrel"};
-	orientation_t orientation; vec3_t mins,maxs; md3Frame_t *frame; int i,j,frames,tag;
+	static const orientation_t lerped={{31,0,0},{{1,0,0},{0,1,0},{0,0,1}}};
+	orientation_t orientation; vec3_t mins,maxs; md3Frame_t *frame; md3Tag_t *tags; int i,j,frames,tag;
 	Build(16,3,0,0,0,0); frames=R_MODEL_FIELD(source,md3Header_t,ofsFrames); tag=R_MODEL_FIELD(source,md3Header_t,ofsTags);
 	for(i=0;i<16;i++) {
 		for(j=0;j<3;j++) { Float(frames+i*56+j*4,99999); Float(frames+i*56+12+j*4,-99999); Float(frames+i*56+24+j*4,0); }
@@ -167,7 +175,13 @@ static void TagOnly( void ) {
 		R_ModelBounds(1,mins,maxs); Check(mins[1]==99999 && maxs[1]==-99999,"retail cleared model bounds");
 		for(j=0;j<3;j++) Check(R_LerpTag(&orientation,1,15,15,0,names[j]) && orientation.origin[0]==150+j && orientation.axis[0][0]==1 && orientation.axis[1][1]==1 && orientation.axis[2][2]==1,"tag-only named tag");
 		Check(R_LerpTag(&orientation,1,2,4,0.5f,"tag_weapon") && orientation.origin[0]==31 && !orientation.origin[1],"tag-only interpolated tag");
+		memset(&orientation,0x7f,sizeof(orientation)); Check(R_LerpTag(&orientation,1,2,4,0.5f,"tag_weapon") && !memcmp(&orientation,&lerped,sizeof(lerped)),"whole interpolated tag");
 		Check(!R_LerpTag(&orientation,1,0,0,0,"tag_test") && !orientation.origin[0] && orientation.axis[0][0]==1,"tag-only missing tag");
+		Check(Cleared(1,2,4,"tag_test"),"missing tag clears the whole orientation");
+		Check(Cleared(0,2,4,"tag_weapon") && Cleared(2,2,4,"tag_weapon") && Cleared(-1,2,4,"tag_weapon"),"model without MD3 data clears the orientation");
+		/* Frames may name their tags differently: a tag only one of the two frames has is missing. */
+		tags=(md3Tag_t *)((byte *)tr.models[1]->md3[0]+tr.models[1]->md3[0]->ofsTags); strcpy(tags[4*3+1].name,"tag_other");
+		Check(Cleared(1,2,4,"tag_weapon") && Cleared(1,4,2,"tag_weapon") && R_LerpTag(&orientation,1,4,4,0,"tag_other") && orientation.origin[0]==41,"tag in only one frame");
 	}
 	alignment=0; tag=R_MODEL_FIELD(source,md3Header_t,ofsTags);
 	memcpy(source,saved,sourceSize); Word(frames+15*56+12,0xff800000u); Reject();
