@@ -68,7 +68,8 @@ and its evidence links, is archived unchanged in
 - `master` at `d0388f7` cross-builds with Retro68 (GCC 12.2.0, Retro68
   `83b9c8d2c5`): `Quake3.pef` 3,154,435 bytes and `Quake3_TeamArena.pef` 3,388,133
   bytes. There are two compiler warnings in each product, `-Wstringop-overflow` in
-  `R_LerpTag`; draft PR #596 removes them. That build, on 2026-12-28, used a toolchain
+  `R_LerpTag`. #596, merged on 2026-12-30 (`f2a845f`), removes them: its cross-build
+  had none. That build, on 2026-12-28, used a toolchain
   set up from the Macintosh Repository copies of the Apple SDKs (#607),
   not the pinned `.sit` archives.
 - The pinned Macintosh Garden URLs of both SDK archives (`retro68-versions.txt`)
@@ -330,10 +331,11 @@ Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). Every entry 
 - Then on the G4: sound (#5), a harmless parameters file (#261) and the benchmark
   (#28).
 - Packaging runs on other machines: macOS (#225) and Windows (#50).
-- The engine drafts #596, #601, #602 and #606 were cross-built on 2026-12-28 with
+- The engine PRs #596, #601, #602 and #606 were cross-built on 2026-12-28 with
   the toolchain from the SDK copies in #607. Both products built for each, and none
-  adds a warning; #596 removes the four `R_LerpTag` ones. Whether that is enough to mark them
-  ready, or they wait on a build from the pinned archives, is the maintainer's call.
+  adds a warning; #596 removes the four `R_LerpTag` ones. On 2026-12-30, #596, #602
+  and #606 were marked ready, and #596 merged after CodeRabbit found nothing in it.
+  CodeRabbit found nothing in #602 either. #601 is stacked on #597 and is still a draft.
 - #602 was counted with Retro68's GCC on 2026-12-30: 1.32x of `204fe36` at -O2 and
   1.22x at -O0, against #250's "about 1.3x". The opcode mix comes from id's qagame
   built from source, not the retail QVM. Whether #602 closes #250 is the maintainer's call.

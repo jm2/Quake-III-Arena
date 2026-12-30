@@ -14,7 +14,7 @@ ready after a Retro68 cross-build where it touches the engine. None has merged.
 | --- | --- | --- |
 | 0a | #595 filed for the G4 launch freeze. | A G4 run. |
 | 0b, 1b (D1) | #505's branch merged with `master`, fixed for a cold run (submodules before `setup_retro68.sh`), and its caches encrypted with a second secret. Not on GitHub yet: this session's token can't push workflow files, so the maintainer pushes the bundle. | The push, then the `RETRO68_SDK_MIRROR` and `RETRO68_CACHE_KEY` secrets. |
-| 0c | #596 removes the two `-Wstringop-overflow` warnings in `R_LerpTag`. | A Retro68 cross-build. |
+| 0c | #596 removes the two `-Wstringop-overflow` warnings in `R_LerpTag`. | A Retro68 cross-build (done 2026-12-28; #596 merged 2026-12-30). |
 | 3a (D3) | #597 pins the renderer's `ERR_DROP` recovery at each of 34 first-failing hunk allocations and closes #45 without a preflight. It found a zone leak, filed as #599. #601, stacked on #597, fixes it. | A Retro68 cross-build of #601. |
 | 3b (D4) | #602 keeps every #35 check. Per VM instruction it costs 1.25 times what `204fe36` cost at -O2 (`master`: 2.34 times), counted with Linux GCC 12 on ppc32. An independent review found no input that gets further than on `master`. | A Retro68 cross-build, and the count with Retro68's GCC (both done since: see 2026-12-28 and 2026-12-30). |
 | 3c (D2) | #598 compares BSP collision and the renderer world with `dbe4ddb`, #600 adds models and RoQ, and #603 adds bot chat and images. AAS is not covered yet. The self-tests run on generated content. The CI job for the demo pak is a separate commit for the maintainer to push. | The demo license, the `Q3_DEMO_MIRROR` secret, the `Q3_DEMO_PAK0_SHA256` variable, and a first run on stock content. |
@@ -65,8 +65,10 @@ Found along the way:
   register. #602's description has the full table.
 - The opcode mix is that of id's 1.32 qagame built from source, not the retail QVM.
   Whether #602 closes #250 is the maintainer's call.
-- Still open: the two workflow pushes, the CI secrets, the demo license, Phases 2
-  and 4, and #250's close.
+- #596, #602 and #606 were marked ready. CodeRabbit found nothing in #596 or #602,
+  and #596 merged (`f2a845f`), so `master` has the `R_LerpTag` fix.
+- Still open: reviews of #602 and #606, #597 and #601, the two workflow pushes, the
+  CI secrets, the demo license, Phases 2 and 4, and #250's close.
 
 ## Summary
 
