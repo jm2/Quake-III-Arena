@@ -1,6 +1,6 @@
 # Quake III Arena Mac OS 9 burndown ledger
 
-Last updated: 2026-12-29
+Last updated: 2026-12-30
 
 This is the authoritative continuation ledger. It lists every tracked GitHub
 issue exactly once as a checkbox entry, grouped into burndown sections that
@@ -296,7 +296,7 @@ Measure on target after B1. The product builds at -O2, or -O0 with `--bringup`.
 
 - [ ] [#28 — Release builds force debug optimization and disable key GL fast paths](https://github.com/jm2/Quake-III-Arena/issues/28) — **medium**; Release builds at -O0 with GL fast paths disabled; PRs #548 and #549 merged; the benchmark on period hardware remains.
 - [x] [#249 — Per-vertex float guards call out-of-line Com_Memcpy (5-13x slower lighting loops)](https://github.com/jm2/Quake-III-Arena/issues/249) — **medium**; per-vertex float guards 5–13x slower; PR #568 merged.
-- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op; draft PR #602 keeps every #35 check at 1.25x of `204fe36` per VM instruction at -O2 (master: 2.34x), counted with Linux GCC 12; needs a Retro68 cross-build and a count with its GCC.
+- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op; draft PR #602 keeps every #35 check; counted with Retro68's GCC 12.2, a VM instruction costs 1.32x what it cost at `204fe36` at -O2 (master: 2.42x) and 1.22x at -O0 (Linux GCC 12: 1.25x and 1.23x); both products cross-build with it and add no warning.
 - [x] [#251 — Map-load preflights and non-recursive box queries add 1.2-2.3x load and query cost](https://github.com/jm2/Quake-III-Arena/issues/251) — **low**; map-load preflights and box queries 1.2–2.3x slower; PR #576 merged.
 
 ## B8 — Team Arena
@@ -334,7 +334,9 @@ Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). Every entry 
   the toolchain from the SDK copies in #607. Both products built for each, and none
   adds a warning; #596 removes the four `R_LerpTag` ones. Whether that is enough to mark them
   ready, or they wait on a build from the pinned archives, is the maintainer's call.
-- #602 still needs its instruction count made with Retro68's GCC.
+- #602 was counted with Retro68's GCC on 2026-12-30: 1.32x of `204fe36` at -O2 and
+  1.22x at -O0, against #250's "about 1.3x". The opcode mix comes from id's qagame
+  built from source, not the retail QVM. Whether #602 closes #250 is the maintainer's call.
 - Once #606 merges, #603's chat harness can drop `-fno-sanitize=alignment`.
 - Pushes this session's token can't make, because they change workflows: #505's
   update, and #598's CI job.

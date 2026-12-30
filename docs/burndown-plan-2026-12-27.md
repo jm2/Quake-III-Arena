@@ -16,7 +16,7 @@ ready after a Retro68 cross-build where it touches the engine. None has merged.
 | 0b, 1b (D1) | #505's branch merged with `master`, fixed for a cold run (submodules before `setup_retro68.sh`), and its caches encrypted with a second secret. Not on GitHub yet: this session's token can't push workflow files, so the maintainer pushes the bundle. | The push, then the `RETRO68_SDK_MIRROR` and `RETRO68_CACHE_KEY` secrets. |
 | 0c | #596 removes the two `-Wstringop-overflow` warnings in `R_LerpTag`. | A Retro68 cross-build. |
 | 3a (D3) | #597 pins the renderer's `ERR_DROP` recovery at each of 34 first-failing hunk allocations and closes #45 without a preflight. It found a zone leak, filed as #599. #601, stacked on #597, fixes it. | A Retro68 cross-build of #601. |
-| 3b (D4) | #602 keeps every #35 check. Per VM instruction it costs 1.25 times what `204fe36` cost at -O2 (`master`: 2.34 times), counted with Linux GCC 12 on ppc32. An independent review found no input that gets further than on `master`. | A Retro68 cross-build, and the count with Retro68's GCC. |
+| 3b (D4) | #602 keeps every #35 check. Per VM instruction it costs 1.25 times what `204fe36` cost at -O2 (`master`: 2.34 times), counted with Linux GCC 12 on ppc32. An independent review found no input that gets further than on `master`. | A Retro68 cross-build, and the count with Retro68's GCC (both done since: see 2026-12-28 and 2026-12-30). |
 | 3c (D2) | #598 compares BSP collision and the renderer world with `dbe4ddb`, #600 adds models and RoQ, and #603 adds bot chat and images. AAS is not covered yet. The self-tests run on generated content. The CI job for the demo pak is a separate commit for the maintainer to push. | The demo license, the `Q3_DEMO_MIRROR` secret, the `Q3_DEMO_PAK0_SHA256` variable, and a first run on stock content. |
 | Phases 2 and 4 (D5) | Not started. The maintainer does the G4 session and both packaging runs. | |
 
@@ -51,6 +51,22 @@ Found along the way:
   ledger's "Current evidence" now has the new sizes (gap 6 below).
 - Still open from the table above: #602's count with Retro68's GCC, the two workflow
   pushes, the CI secrets, the demo license, and Phases 2 and 4.
+
+## Outcome, 2026-12-30
+
+- #602 was counted with Retro68's GCC 12.2 and newlib. The Retro68 build ran under
+  qemu-user, with a shim in place of the Mac runtime's file and memory calls, and was
+  traced the same way as the Linux count. Its `vm_interpreted.c` at -O2 is
+  byte-identical to the product build's object. A VM instruction costs 1.32 times
+  what `204fe36` cost at -O2 (`master`: 2.42 times) and 1.22 times at -O0 (`master`:
+  3.13 times). #250 asks for about 1.3 times. Most of the difference from the Linux
+  count (1.25 times at -O2) is one instruction per dispatch: in #602, Retro68's GCC
+  reloads the jump table's address on every dispatch instead of keeping it in a
+  register. #602's description has the full table.
+- The opcode mix is that of id's 1.32 qagame built from source, not the retail QVM.
+  Whether #602 closes #250 is the maintainer's call.
+- Still open: the two workflow pushes, the CI secrets, the demo license, Phases 2
+  and 4, and #250's close.
 
 ## Summary
 
