@@ -1183,6 +1183,21 @@ void BotDumpRandomStringList(bot_randomlist_t *randomlist)
 		} //end for
 	} //end for
 } //end of the function BotDumpRandomStringList
+/* BotLoadRandomStrings and BotLoadInitialChat pack each structure after the
+ * string before it, in one block. A string takes its length rounded up to a
+ * pointer's size, the strictest alignment of those structures, whose sizes
+ * are multiples of it, so each one starts as aligned as the block (#605). On
+ * the Mac, a pointer is 4 bytes, and the zone and hunk align every block to
+ * at least that. The padding stays zero; the strings are unchanged. */
+typedef char assert_bot_chat_packing[ (sizeof(bot_randomlist_t) % sizeof(void *) == 0 &&
+	sizeof(bot_randomstring_t) % sizeof(void *) == 0 && sizeof(bot_chat_t) % sizeof(void *) == 0 &&
+	sizeof(bot_chattype_t) % sizeof(void *) == 0 &&
+	sizeof(bot_chatmessage_t) % sizeof(void *) == 0) ? 1 : -1 ];
+
+static int BotPackedStringSize(const char *string)
+{
+	return ((int)strlen(string) + (int)sizeof(void *)) & ~((int)sizeof(void *) - 1);
+}
 //===========================================================================
 //
 // Parameter:				-
@@ -1230,13 +1245,13 @@ bot_randomlist_t *BotLoadRandomStrings(char *filename)
 				FreeSource(source);
 				return NULL;
 			} //end if
-			size += sizeof(bot_randomlist_t) + strlen(token.string) + 1;
+			size += sizeof(bot_randomlist_t) + BotPackedStringSize(token.string);
 			if (pass)
 			{
 				random = (bot_randomlist_t *) ptr;
 				ptr += sizeof(bot_randomlist_t);
 				random->string = ptr;
-				ptr += strlen(token.string) + 1;
+				ptr += BotPackedStringSize(token.string);
 				strcpy(random->string, token.string);
 				random->firstrandomstring = NULL;
 				random->numstrings = 0;
@@ -1258,13 +1273,13 @@ bot_randomlist_t *BotLoadRandomStrings(char *filename)
 					FreeSource(source);
 					return NULL;
 				} //end if
-				size += sizeof(bot_randomstring_t) + strlen(chatmessagestring) + 1;
+				size += sizeof(bot_randomstring_t) + BotPackedStringSize(chatmessagestring);
 				if (pass)
 				{
 					randomstring = (bot_randomstring_t *) ptr;
 					ptr += sizeof(bot_randomstring_t);
 					randomstring->string = ptr;
-					ptr += strlen(chatmessagestring) + 1;
+					ptr += BotPackedStringSize(chatmessagestring);
 					strcpy(randomstring->string, chatmessagestring);
 					//
 					random->numstrings++;
@@ -2382,11 +2397,11 @@ bot_chat_t *BotLoadInitialChat(char *chatfile, char *chatname)
 								ptr += sizeof(bot_chatmessage_t);
 								chatmessage->chatmessage = ptr;
 								strcpy(chatmessage->chatmessage, chatmessagestring);
-								ptr += strlen(chatmessagestring) + 1;
+								ptr += BotPackedStringSize(chatmessagestring);
 								//the number of chat messages increased
 								chattype->numchatmessages++;
 							} //end if
-							size += sizeof(bot_chatmessage_t) + strlen(chatmessagestring) + 1;
+							size += sizeof(bot_chatmessage_t) + BotPackedStringSize(chatmessagestring);
 						} //end if
 					} //end while
 				} //end if

@@ -243,7 +243,8 @@ static void Loaders(void)
     const char *expected[4];
     /* Longest messages each loader accepts: a lone 252-character random name, and literals holding an
        unterminated escape whose 253-character name the integrity check copies into its temp.
-       Initial and random texts are 8n - 1 bytes: retail packs the next record right after each text. */
+       Initial and random texts are 8n - 1 bytes: retail packs the next record right after each text
+       (PackedAlignment covers the other lengths, issue #605). */
     Name(name, 252, 'k'); Name(literal, 253, 'k');
     snprintf(lone, sizeof(lone), "\001r%s\001", name);
     snprintf(random, sizeof(random), "\001r%s", literal);
@@ -393,6 +394,75 @@ static void ReplyNameOverlongEdges(void)
     ChatEnd();
 }
 
+/* The initial chat and random string loaders pack each record after the text
+   before it. With texts of every length modulo 8, every record must still start
+   on a pointer boundary, and every text keep its bytes (issue #605). */
+static int PointerAligned(const void *pointer)
+{
+    return (size_t)pointer % sizeof(void *) == 0;
+}
+
+static void PackedAlignment(void)
+{
+    static const char *texts[8] = { "a", "ab", "abc", "abcd", "abcde", "abcdef", "abcdefg", "abcdefgh" };
+    char text[4096];
+    size_t used;
+    bot_chat_t *chat;
+    bot_chattype_t *type;
+    bot_randomlist_t *list, *random;
+    int i, k, aligned, same;
+
+    used = (size_t)snprintf(text, sizeof(text), "chat \"native\"\n{\n");
+    for (i = 0; i < 8; i++)
+        used += (size_t)snprintf(text + used, sizeof(text) - used, "type \"type_%d\"\n{\n\"%s\";\n\"%s\";\n}\n",
+                                 i, texts[i], texts[7 - i]);
+    snprintf(text + used, sizeof(text) - used, "}\n");
+    MessageBegin(text);
+    chat = BotLoadInitialChat("native.c", "native");
+    Check(chat != NULL && !errors, "an initial chat with texts of every length loads");
+    /* Types are prepended, and so are each type's messages. */
+    aligned = PointerAligned(chat); same = 1; k = 8;
+    for (type = chat->types; type; type = type->next) {
+        char name[16];
+        k--; snprintf(name, sizeof(name), "type_%d", k);
+        aligned &= PointerAligned(type);
+        same &= k >= 0 && !strcmp(type->name, name) && type->numchatmessages == 2 && type->firstchatmessage &&
+                type->firstchatmessage->next && !type->firstchatmessage->next->next;
+        if (!same) break;
+        aligned &= PointerAligned(type->firstchatmessage) && PointerAligned(type->firstchatmessage->next);
+        same &= !strcmp(type->firstchatmessage->chatmessage, texts[7 - k]) &&
+                !strcmp(type->firstchatmessage->next->chatmessage, texts[k]);
+    }
+    Check(same && k == 0, "every initial chat type and message keeps its bytes and order");
+    Check(aligned, "every packed initial chat record starts on a pointer boundary (issue #605)");
+    FreeMemory(chat);
+    ChatEnd();
+
+    /* List names of every length too: a list's first string follows its name. */
+    used = 0;
+    for (i = 0; i < 8; i++)
+        used += (size_t)snprintf(text + used, sizeof(text) - used, "%.*s = {\n\"%s\";\n\"%s\";\n}\n",
+                                 i + 1, "rrrrrrrr", texts[i], texts[7 - i]);
+    MessageBegin(text);
+    list = BotLoadRandomStrings("native.c");
+    Check(list != NULL && !errors, "random strings with texts of every length load");
+    /* Lists keep file order; each list's strings are prepended. */
+    aligned = 1; same = 1; k = 0;
+    for (random = list; random; random = random->next, k++) {
+        aligned &= PointerAligned(random);
+        same &= k < 8 && (int)strlen(random->string) == k + 1 && random->numstrings == 2 &&
+                random->firstrandomstring && random->firstrandomstring->next && !random->firstrandomstring->next->next;
+        if (!same) break;
+        aligned &= PointerAligned(random->firstrandomstring) && PointerAligned(random->firstrandomstring->next);
+        same &= !strcmp(random->firstrandomstring->string, texts[7 - k]) &&
+                !strcmp(random->firstrandomstring->next->string, texts[k]);
+    }
+    Check(same && k == 8, "every random list and string keeps its bytes and order");
+    Check(aligned, "every packed random string record starts on a pointer boundary (issue #605)");
+    randomstrings = list;
+    ChatEnd();
+}
+
 static void ReplyNameLists(int which)
 {
     if (which == 0) { NameBoundary(MAX_MESSAGE_SIZE - 2); NameBoundary(MAX_MESSAGE_SIZE - 1); ReplyNameEdges(); }
@@ -412,12 +482,14 @@ int main(int argc, char **argv)
         else if (proof == 3) ShortEscapes();
         else if (proof == 4) Integrity();
         else if (proof >= 5 && proof <= 8) ReplyNameLists(proof - 5);
+        else if (proof == 9) PackedAlignment();
         else RetailLines();
         return 0;
     }
     RetailLines(); Boundaries(); ShortEscapes(); ManyEscapes(); Loaders(); Integrity();
-    ReplyNameLists(0); ReplyNameLists(1); ReplyNameLists(2); ReplyNameLists(3);
+    ReplyNameLists(0); ReplyNameLists(1); ReplyNameLists(2); ReplyNameLists(3); PackedAlignment();
     puts("Actual chat message escapes load byte-identically when they fit, reject past MAX_MESSAGE_SIZE with a source error, and keep the integrity check in bounds (issue #300)");
     puts("Actual reply chat bot name lists load byte-identically up to 255 key bytes and reject longer lists with a source error (issue #423)");
+    puts("Actual initial chat and random string records start on a pointer boundary whatever the length of the text before them (issue #605)");
     return 0;
 }
