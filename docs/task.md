@@ -1,6 +1,6 @@
 # Quake III Arena Mac OS 9 burndown ledger
 
-Last updated: 2026-12-07
+Last updated: 2026-12-31
 
 This is the authoritative continuation ledger. It lists every tracked GitHub
 issue exactly once as a checkbox entry, grouped into burndown sections that
@@ -51,8 +51,9 @@ and its evidence links, is archived unchanged in
   Mac OS 9.2.2). The base game at `f666329b` worked, with sound off. An -O0 build
   ran at 70–80 fps at 640x480 there on 2026-11-06, and Team Arena ran too. The
   optimized build's speed has not been measured.
-- **The G4 can freeze at launch**, with the menu bar cleared, after an earlier run
-  has quit. The cause is unknown. It needs neither sound nor a parameters file,
+- **The G4 can freeze at launch**
+  ([#595](https://github.com/jm2/Quake-III-Arena/issues/595)), with the menu bar
+  cleared, after an earlier run has quit. The cause is unknown. It needs neither sound nor a parameters file,
   leaves no log, and has not been reproduced under ClassicMac. Since #579 the log starts at
   the top of `main`, so the next freeze should show
   [how far it got](target-run.md#a-freeze-at-launch).
@@ -64,9 +65,19 @@ and its evidence links, is archived unchanged in
   dedicated server's console faults, which #585 fixed. A review of #585 found
   another, which #587 fixed. ClassicMac can't show a real card's quirks, Rage Pro
   paths, real speed, or whether the boot log survives a power cut.
-- `master` at `12fa1103` cross-builds with Retro68 (GCC 12.2.0, Retro68
-  `83b9c8d2c5`): `Quake3.pef` 3,150,199 bytes and `Quake3_TeamArena.pef` 3,383,881
-  bytes. There are two compiler warnings, `-Wstringop-overflow` in `R_LerpTag`.
+- `master` at `d0388f7` cross-builds with Retro68 (GCC 12.2.0, Retro68
+  `83b9c8d2c5`): `Quake3.pef` 3,154,435 bytes and `Quake3_TeamArena.pef` 3,388,133
+  bytes. There are two compiler warnings in each product, `-Wstringop-overflow` in
+  `R_LerpTag`. #596, merged on 2026-12-30 (`f2a845f`), removes them: its cross-build
+  had none. That build, on 2026-12-28, used a toolchain
+  set up from the Macintosh Repository copies of the Apple SDKs (#607),
+  not the pinned `.sit` archives.
+- The pinned Macintosh Garden URLs of both SDK archives (`retro68-versions.txt`)
+  answered 404 on 2026-12-28. Since #607 (merged 2026-12-29), setup uses, for each
+  SDK, either the original or its Macintosh Repository copy, each pinned by its own
+  SHA-256, and downloads the copy when the original fails. A cloud session sets up
+  the toolchain this way and cross-builds. `setup_retro68.ps1`'s download has run
+  only under PowerShell 7 on Linux, not on Windows.
 - All CI checks pass at `12fa1103`. They run the 265 host regression runners with
   GCC and Clang, and on 32-bit big-endian PowerPC Linux.
 
@@ -141,11 +152,11 @@ A launchable application must come out of every build, from a pinned toolchain, 
 
 Close the gaps that let the September regressions through.
 
-- [ ] [#253 — No real-content equivalence tests; synthetic fixtures missed stock-asset regressions](https://github.com/jm2/Quake-III-Arena/issues/253) — **high**; real-content equivalence tests; PR #531 added a boot harness, which CI skips for lack of game data; undecided: where CI would get it.
+- [ ] [#253 — No real-content equivalence tests; synthetic fixtures missed stock-asset regressions](https://github.com/jm2/Quake-III-Arena/issues/253) — **high**; real-content equivalence tests; PR #531 added a boot harness, which CI skips for lack of game data; draft PRs #598 (BSP collision and renderer world), #600 (models, RoQ) and #603 (bot chat, images) compare stock content with `dbe4ddb`, AAS not yet; their CI job needs the demo license confirmed, the `Q3_DEMO_MIRROR` secret and the `Q3_DEMO_PAK0_SHA256` variable.
 - [x] [#224 — CI never builds the PPC product or tests any 32-bit big-endian configuration](https://github.com/jm2/Quake-III-Arena/issues/224) — **medium**; 32-bit big-endian CI; PR #335 merged; the PPC product build criterion moved to #334.
 - [x] [#29 — Modern CVE coverage has no auditable provenance or regression matrix](https://github.com/jm2/Quake-III-Arena/issues/29) — **assurance gate**; CVE provenance and regression matrix; PR #572 merged.
 - [x] [#276 — Code comments and plan cite CVE ids that belong to unrelated products or other bugs](https://github.com/jm2/Quake-III-Arena/issues/276) — **informational**; CVE ids in comments that belong to other products; PR #572 merged.
-- [ ] [#334 — CI never compiles the Retro68 PPC product (follow-up to #224)](https://github.com/jm2/Quake-III-Arena/issues/334) — **medium**; CI never compiles the Retro68 PPC product (base and Team Arena); draft PR #505 waits on somewhere to host the Apple SDK archives.
+- [ ] [#334 — CI never compiles the Retro68 PPC product (follow-up to #224)](https://github.com/jm2/Quake-III-Arena/issues/334) — **medium**; CI never compiles the Retro68 PPC product (base and Team Arena); draft PR #505 waits on its update (merge with master, a cold-run fix, encrypted caches) being pushed, then on the `RETRO68_SDK_MIRROR` and `RETRO68_CACHE_KEY` secrets; since #607 merged, the job could download the SDKs' Macintosh Repository copies in place of the mirror.
 - [x] [#333 — LongSwap shifts a byte into the int sign bit (undefined behaviour) on every big-endian swap](https://github.com/jm2/Quake-III-Arena/issues/333) — **low**; `LongSwap` shifted a byte into the `int` sign bit (undefined behavior) on every big-endian swap; found by the ppc32 big-endian CI; PR #343 merged.
 - [x] [#395 — Add printf format attributes to engine and module print/format functions and build with -Werror=format](https://github.com/jm2/Quake-III-Arena/issues/395) — **low**; no printf format attributes, so format/argument mismatches such as #390 and #394 compile silently; build with `-Werror=format`.
 
@@ -211,6 +222,7 @@ Remote memory corruption and denial of service reachable from the network come b
 
 Most items need a Mac OS 9 run, on hardware or under ClassicMac ([target-run.md](target-run.md)). Entries marked needs target test already have code fixes.
 
+- [ ] [#595 — Mac mini G4 can freeze at launch, with the menu bar cleared, after an earlier run has quit](https://github.com/jm2/Quake-III-Arena/issues/595) — **high**; a later launch on the G4 freezes with the menu bar cleared; cause unknown; not reproduced under ClassicMac; since #579 the log starts at the top of `main`; needs a G4 run, and the hardware checks for #5, #261 and #28 wait on it.
 - [x] [#268 — Renderer requires accelerated AGL, so Mac OS 9 emulators cannot run acceptance tests](https://github.com/jm2/Quake-III-Arena/issues/268) — **medium**; ClassicMac passes the accelerated-renderer check; [target-run.md](target-run.md) says what still needs hardware.
 - [x] [#258 — Retro68 open() requests read/write for every fopen, so locked or read-only data cannot load](https://github.com/jm2/Quake-III-Arena/issues/258) — **high**; Retro68 open() asks for write access; read-only media fail; PR #488 merged.
 - [x] [#15 — Mac renderer initialization leaks partial AGL and DrawSprocket state](https://github.com/jm2/Quake-III-Arena/issues/15) — **high**; partial AGL/DrawSprocket state on failure.
@@ -253,7 +265,9 @@ The paused September queue. Resume only after B1–B4, and fix false positives a
 - [x] [#42 — Replace legacy BMP, PCX, and TGA loaders with bounded cursor decoders](https://github.com/jm2/Quake-III-Arena/issues/42) — **high**; BMP/PCX/TGA: retail and PPC acceptance.
 - [x] [#43 — Make JPEG I/O length-aware and consolidate duplicate libjpeg APIs](https://github.com/jm2/Quake-III-Arena/issues/43) — **high**; JPEG: retail and screenshot acceptance.
 - [x] [#44 — Validate MD3 and MD4 layout before allocation, copy, or endian swap](https://github.com/jm2/Quake-III-Arena/issues/44) — **high**; MD3/MD4: retail and missionpack acceptance.
-- [ ] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP host criteria verified, and retail maps load on a G4; a map too big for a small `com_hunkMegs` is refused under ClassicMac; undecided: a renderer memory preflight.
+- [x] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP host criteria verified, and retail maps load on a G4; a map too big for a small `com_hunkMegs` is refused under ClassicMac; no renderer preflight: PR #597 merged, which tests the `ERR_DROP` recovery instead and found #599.
+- [x] [#599 — A world load that runs out of hunk leaves its patch grids and a decoded texture in the zone](https://github.com/jm2/Quake-III-Arena/issues/599) — **low**; a world load that runs out of hunk leaked about 4 KB of renderer zone per try, as 1.32c did; PR #601 merged, which frees it; both products cross-build with it and add no warning.
+- [x] [#605 — Bot chat loaders pack random strings and initial chats misaligned](https://github.com/jm2/Quake-III-Arena/issues/605) — **low**; `BotLoadRandomStrings` and `BotLoadInitialChat` place structures after strings of any length, as 1.32c did; UBSan reports it in draft PR #603's chat harness, which skips the alignment check for now; nothing seen to fail on a G4; PR #606 merged, which aligns them; both products cross-build with it and add no warning.
 - [x] [#46 — Enforce fixed limits and ownership in shader, skin, and font parsers](https://github.com/jm2/Quake-III-Arena/issues/46) — **high**; shader/skin/font: derived rendering conversions.
 - [x] [#47 — Validate AAS lumps and graph indexes before enabling bot world](https://github.com/jm2/Quake-III-Arena/issues/47) — **high**; AAS: validate the whole file before loaded.
 - [x] [#48 — Bound bot preprocessor, token, and path operations](https://github.com/jm2/Quake-III-Arena/issues/48) — **high**; bot parser: work and recursion limits.
@@ -283,7 +297,7 @@ Measure on target after B1. The product builds at -O2, or -O0 with `--bringup`.
 
 - [ ] [#28 — Release builds force debug optimization and disable key GL fast paths](https://github.com/jm2/Quake-III-Arena/issues/28) — **medium**; Release builds at -O0 with GL fast paths disabled; PRs #548 and #549 merged; the benchmark on period hardware remains.
 - [x] [#249 — Per-vertex float guards call out-of-line Com_Memcpy (5-13x slower lighting loops)](https://github.com/jm2/Quake-III-Arena/issues/249) — **medium**; per-vertex float guards 5–13x slower; PR #568 merged.
-- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op; not started: it means reworking the QVM sandbox, and only mods and cross-game play would gain.
+- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op; PR #602, merged 2026-12-31, keeps every #35 check; counted with Retro68's GCC 12.2, a VM instruction costs 1.32x what it cost at `204fe36` at -O2 (master: 2.42x) and 1.22x at -O0 (Linux GCC 12: 1.25x and 1.23x); both products cross-build with it and add no warning.
 - [x] [#251 — Map-load preflights and non-recursive box queries add 1.2-2.3x load and query cost](https://github.com/jm2/Quake-III-Arena/issues/251) — **low**; map-load preflights and box queries 1.2–2.3x slower; PR #576 merged.
 
 ## B8 — Team Arena
@@ -312,10 +326,22 @@ Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). Every entry 
 
 ## Next steps
 
-- First, the G4's launch freeze: launch, quit and relaunch a build that has #579,
+- First, the G4's launch freeze (#595): launch, quit and relaunch a build that has #579,
   with sound off, and read the log. The other hardware checks come after it.
 - Then on the G4: sound (#5), a harmless parameters file (#261) and the benchmark
   (#28).
 - Packaging runs on other machines: macOS (#225) and Windows (#50).
-- Decisions: a renderer memory preflight (#45), game data for CI (#253), hosting the
-  Apple SDK archives for CI (#334), and whether to attempt #250.
+- The engine PRs #596, #597, #601, #602 and #606 have merged: #596 on 2026-12-30,
+  the rest on 2026-12-31, each after CodeRabbit found nothing in it. The four engine
+  changes were cross-built on 2026-12-28 with the toolchain from the SDK copies in
+  #607; none adds a warning, and #596 removes the four `R_LerpTag` ones. #45, #599
+  and #605 are closed.
+- #602 was counted with Retro68's GCC on 2026-12-30: 1.32x of `204fe36` at -O2 and
+  1.22x at -O0, against #250's "about 1.3x". The opcode mix comes from id's qagame
+  built from source, not the retail QVM. #250 is still open: whether #602 closes it is
+  the maintainer's call.
+- #606 has merged, so #603's chat harness can drop `-fno-sanitize=alignment`.
+- Pushes this session's token can't make, because they change workflows: #505's
+  update, and #598's CI job.
+- Decisions: the demo license, a mirror and a pak checksum for the content checks
+  (#253), and the SDK mirror and cache key for CI (#334).
