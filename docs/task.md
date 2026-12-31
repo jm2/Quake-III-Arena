@@ -1,6 +1,6 @@
 # Quake III Arena Mac OS 9 burndown ledger
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
 
 This is the authoritative continuation ledger. It lists every tracked GitHub
 issue exactly once as a checkbox entry, grouped into burndown sections that
@@ -265,9 +265,9 @@ The paused September queue. Resume only after B1–B4, and fix false positives a
 - [x] [#42 — Replace legacy BMP, PCX, and TGA loaders with bounded cursor decoders](https://github.com/jm2/Quake-III-Arena/issues/42) — **high**; BMP/PCX/TGA: retail and PPC acceptance.
 - [x] [#43 — Make JPEG I/O length-aware and consolidate duplicate libjpeg APIs](https://github.com/jm2/Quake-III-Arena/issues/43) — **high**; JPEG: retail and screenshot acceptance.
 - [x] [#44 — Validate MD3 and MD4 layout before allocation, copy, or endian swap](https://github.com/jm2/Quake-III-Arena/issues/44) — **high**; MD3/MD4: retail and missionpack acceptance.
-- [ ] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP host criteria verified, and retail maps load on a G4; a map too big for a small `com_hunkMegs` is refused under ClassicMac; no renderer preflight: draft PR #597 tests the `ERR_DROP` recovery instead, and found #599.
-- [ ] [#599 — A world load that runs out of hunk leaves its patch grids and a decoded texture in the zone](https://github.com/jm2/Quake-III-Arena/issues/599) — **low**; a world load that runs out of hunk leaks about 4 KB of renderer zone per try, as 1.32c did; draft PR #601, stacked on #597, frees it; needs a Retro68 cross-build.
-- [ ] [#605 — Bot chat loaders pack random strings and initial chats misaligned](https://github.com/jm2/Quake-III-Arena/issues/605) — **low**; `BotLoadRandomStrings` and `BotLoadInitialChat` place structures after strings of any length, as 1.32c did; UBSan reports it in draft PR #603's chat harness, which skips the alignment check for now; nothing seen to fail on a G4; draft PR #606 aligns them; needs a Retro68 cross-build.
+- [x] [#45 — Validate BSP lumps and cross-references transactionally](https://github.com/jm2/Quake-III-Arena/issues/45) — **high**; BSP host criteria verified, and retail maps load on a G4; a map too big for a small `com_hunkMegs` is refused under ClassicMac; no renderer preflight: PR #597 merged, which tests the `ERR_DROP` recovery instead and found #599.
+- [x] [#599 — A world load that runs out of hunk leaves its patch grids and a decoded texture in the zone](https://github.com/jm2/Quake-III-Arena/issues/599) — **low**; a world load that runs out of hunk leaked about 4 KB of renderer zone per try, as 1.32c did; PR #601 merged, which frees it; both products cross-build with it and add no warning.
+- [x] [#605 — Bot chat loaders pack random strings and initial chats misaligned](https://github.com/jm2/Quake-III-Arena/issues/605) — **low**; `BotLoadRandomStrings` and `BotLoadInitialChat` place structures after strings of any length, as 1.32c did; UBSan reports it in draft PR #603's chat harness, which skips the alignment check for now; nothing seen to fail on a G4; PR #606 merged, which aligns them; both products cross-build with it and add no warning.
 - [x] [#46 — Enforce fixed limits and ownership in shader, skin, and font parsers](https://github.com/jm2/Quake-III-Arena/issues/46) — **high**; shader/skin/font: derived rendering conversions.
 - [x] [#47 — Validate AAS lumps and graph indexes before enabling bot world](https://github.com/jm2/Quake-III-Arena/issues/47) — **high**; AAS: validate the whole file before loaded.
 - [x] [#48 — Bound bot preprocessor, token, and path operations](https://github.com/jm2/Quake-III-Arena/issues/48) — **high**; bot parser: work and recursion limits.
@@ -297,7 +297,7 @@ Measure on target after B1. The product builds at -O2, or -O0 with `--bringup`.
 
 - [ ] [#28 — Release builds force debug optimization and disable key GL fast paths](https://github.com/jm2/Quake-III-Arena/issues/28) — **medium**; Release builds at -O0 with GL fast paths disabled; PRs #548 and #549 merged; the benchmark on period hardware remains.
 - [x] [#249 — Per-vertex float guards call out-of-line Com_Memcpy (5-13x slower lighting loops)](https://github.com/jm2/Quake-III-Arena/issues/249) — **medium**; per-vertex float guards 5–13x slower; PR #568 merged.
-- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op; draft PR #602 keeps every #35 check; counted with Retro68's GCC 12.2, a VM instruction costs 1.32x what it cost at `204fe36` at -O2 (master: 2.42x) and 1.22x at -O0 (Linux GCC 12: 1.25x and 1.23x); both products cross-build with it and add no warning.
+- [ ] [#250 — Interpreted VM executes ~3x more PPC instructions per QVM instruction](https://github.com/jm2/Quake-III-Arena/issues/250) — **medium**; interpreted VM about 3x more instructions per op; PR #602, merged 2026-12-31, keeps every #35 check; counted with Retro68's GCC 12.2, a VM instruction costs 1.32x what it cost at `204fe36` at -O2 (master: 2.42x) and 1.22x at -O0 (Linux GCC 12: 1.25x and 1.23x); both products cross-build with it and add no warning.
 - [x] [#251 — Map-load preflights and non-recursive box queries add 1.2-2.3x load and query cost](https://github.com/jm2/Quake-III-Arena/issues/251) — **low**; map-load preflights and box queries 1.2–2.3x slower; PR #576 merged.
 
 ## B8 — Team Arena
@@ -331,15 +331,16 @@ Team Arena has run on a G4. Keep it building (BUILD_TEAM_ARENA=ON). Every entry 
 - Then on the G4: sound (#5), a harmless parameters file (#261) and the benchmark
   (#28).
 - Packaging runs on other machines: macOS (#225) and Windows (#50).
-- The engine PRs #596, #601, #602 and #606 were cross-built on 2026-12-28 with
-  the toolchain from the SDK copies in #607. Both products built for each, and none
-  adds a warning; #596 removes the four `R_LerpTag` ones. On 2026-12-30, #596, #602
-  and #606 were marked ready, and #596 merged after CodeRabbit found nothing in it.
-  CodeRabbit found nothing in #602 either. #601 is stacked on #597 and is still a draft.
+- The engine PRs #596, #597, #601, #602 and #606 have merged: #596 on 2026-12-30,
+  the rest on 2026-12-31, each after CodeRabbit found nothing in it. The four engine
+  changes were cross-built on 2026-12-28 with the toolchain from the SDK copies in
+  #607; none adds a warning, and #596 removes the four `R_LerpTag` ones. #45, #599
+  and #605 are closed.
 - #602 was counted with Retro68's GCC on 2026-12-30: 1.32x of `204fe36` at -O2 and
   1.22x at -O0, against #250's "about 1.3x". The opcode mix comes from id's qagame
-  built from source, not the retail QVM. Whether #602 closes #250 is the maintainer's call.
-- Once #606 merges, #603's chat harness can drop `-fno-sanitize=alignment`.
+  built from source, not the retail QVM. #250 is still open: whether #602 closes it is
+  the maintainer's call.
+- #606 has merged, so #603's chat harness can drop `-fno-sanitize=alignment`.
 - Pushes this session's token can't make, because they change workflows: #505's
   update, and #598's CI job.
 - Decisions: the demo license, a mirror and a pak checksum for the content checks
