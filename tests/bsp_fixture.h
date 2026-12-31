@@ -13,8 +13,6 @@ static void *hunks[1024],*fileAllocation,*filePointer;
 static byte *hunkArena;
 static unsigned int hunkUsed;
 static int hunkLimit=4000000;
-int Hunk_AllocationSize(int size) { return size<0 || size>INT_MAX-31?-1:(size+31)&~31; }
-int Hunk_MemoryRemaining(void) { return hunkLimit-(int)hunkUsed; }
 static int expectedPatch,patchCalls,patchToken;
 static int hunkSizes[1024];
 static cvar_t variable;
@@ -32,6 +30,11 @@ int FS_ReadFile(const char *name,void **buffer) {
 	fileAllocation=malloc(readable+alignment?readable+alignment:1); Check(fileAllocation!=NULL,"exact file allocation"); filePointer=(byte *)fileAllocation+alignment; memcpy(filePointer,source,readable); *buffer=filePointer; return advertised;
 }
 void FS_FreeFile(void *pointer) { Check(pointer==filePointer && fileAllocation,"unowned file free"); free(fileAllocation);fileAllocation=filePointer=NULL;frees++; }
+cvar_t *Cvar_Get(const char *name,const char *value,int flags) { (void)name;(void)value;(void)flags;return &variable; }
+/* BSP_FIXTURE_NATIVE_COMMON: the test links the real common.c hunk, Com_Error and Com_Printf instead. */
+#ifndef BSP_FIXTURE_NATIVE_COMMON
+int Hunk_AllocationSize(int size) { return size<0 || size>INT_MAX-31?-1:(size+31)&~31; }
+int Hunk_MemoryRemaining(void) { return hunkLimit-(int)hunkUsed; }
 /* Match the engine's single arena so synthesized submodel offsets stay within it. */
 void *Hunk_Alloc(int size,ha_pref preference) {
 	void *p;unsigned int reserved;
@@ -43,7 +46,6 @@ void *Hunk_Alloc(int size,ha_pref preference) {
 }
 static void FreeHunks(void) { free(hunkArena);hunkArena=NULL;hunkUsed=0;allocations=0; }
 
-cvar_t *Cvar_Get(const char *name,const char *value,int flags) { (void)name;(void)value;(void)flags;return &variable; }
 void QDECL Com_Error(int level,const char *format,...) {
 	if(level!=ERR_DROP || !expectError || fileAllocation) {
 		va_list args;va_start(args,format);vfprintf(stderr,format,args);va_end(args);fputc('\n',stderr);
@@ -53,6 +55,7 @@ void QDECL Com_Error(int level,const char *format,...) {
 }
 void QDECL Com_Printf(const char *format,...) { (void)format; }
 void QDECL Com_DPrintf(const char *format,...) { (void)format; }
+#endif
 #ifndef Com_Memcpy
 void Com_Memcpy(void *out,const void *in,size_t size) { memcpy(out,in,size); }
 #endif
