@@ -370,6 +370,8 @@ static qboolean VM_ValidateQVMHeader( vmHeader_t *header, int length,
 	     header->codeLength > length - header->codeOffset ||
 	     header->instructionCount > header->codeLength ||
 	     // Interpreter instructions expand to ints; Hunk_Alloc rounds to 32.
+	     // VM_PrepareInterpreter refuses a little less, for its map of
+	     // instruction starts.
 	     header->codeLength > (INT_MAX - 31) / (int)sizeof( int ) ||
 	     header->dataOffset < header->codeOffset + header->codeLength ||
 	     header->dataOffset > length || header->dataLength < 0 ||
