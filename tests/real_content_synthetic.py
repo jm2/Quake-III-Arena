@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""Synthetic stock-like content for tests/real_content_equivalence.py (#253).
+
+Game data cannot be committed, so the equivalence machinery is checked in CI
+on maps generated here: valid version-46 BSPs, laid out the way q3map writes
+them, with the features stock maps use. A room of axial and sloped brushes in
+a BSP tree, clusters with visibility and three areas, water, fog and clip
+brushes, planar faces, curved patches in a shared LOD group whose differing
+tessellation makes the renderer stitch them, a wrapped ring patch, a nodraw
+patch, triangle soups, flares, several lightmaps, a light grid, two brush
+submodels and a worldspawn with shader remaps.
+
+Variants reproduce retail cases the September hardening got wrong or changed
+on purpose: synth_flarefog is q3dm17's flare layout (#243: fogNum 0 with no
+fogs), and synth_onelightmap has a single lightmap (the renderer's second-slot
+workaround, which retail fed from past the lump). They go in pak0.pk3 and
+pak1.pk3 with a broken copy of synth_room in pak0 that pak1 replaces, as a
+later pak replaces an earlier one in the engine.
+
+    python3 tests/real_content_synthetic.py <directory>   # writes pak0.pk3, pak1.pk3
+"""
+import math
+import os
+import struct
+import sys
+import zipfile
+
+CONTENTS_SOLID, CONTENTS_WATER, CONTENTS_FOG = 1, 32, 64
+CONTENTS_PLAYERCLIP = 0x10000
+SURF_SKY, SURF_NODRAW, SURF_NOIMPACT = 0x4, 0x80, 0x10
+MST_PLANAR, MST_PATCH, MST_TRIANGLE_SOUP, MST_FLARE = 1, 2, 3, 4
+(LUMP_ENTITIES, LUMP_SHADERS, LUMP_PLANES, LUMP_NODES, LUMP_LEAFS, LUMP_LEAFSURFACES, LUMP_LEAFBRUSHES,
+ LUMP_MODELS, LUMP_BRUSHES, LUMP_BRUSHSIDES, LUMP_DRAWVERTS, LUMP_DRAWINDEXES, LUMP_FOGS, LUMP_SURFACES,
+ LUMP_LIGHTMAPS, LUMP_LIGHTGRID, LUMP_VISIBILITY) = range(17)
+# the order q3map's WriteBSPFile adds lumps in
+FILE_ORDER = (LUMP_SHADERS, LUMP_PLANES, LUMP_LEAFS, LUMP_NODES, LUMP_BRUSHES, LUMP_BRUSHSIDES,
+              LUMP_LEAFSURFACES, LUMP_LEAFBRUSHES, LUMP_MODELS, LUMP_DRAWVERTS, LUMP_SURFACES,
+              LUMP_VISIBILITY, LUMP_LIGHTMAPS, LUMP_LIGHTGRID, LUMP_ENTITIES, LUMP_FOGS, LUMP_DRAWINDEXES)
+
+SHADERS = [
+    ('textures/synth/wall', 0, CONTENTS_SOLID),
+    ('textures/synth/floor', 0, CONTENTS_SOLID),
+    ('textures/synth/curve', 0, CONTENTS_SOLID),
+    ('textures/synth/water', 0, CONTENTS_WATER),
+    ('textures/synth/fog', 0, CONTENTS_FOG),
+    ('textures/synth/clip', SURF_NODRAW, CONTENTS_PLAYERCLIP),
+    ('flareShader', 0, 0),
+    ('noshader', 0, CONTENTS_SOLID),
+    ('textures/synth/sky', SURF_SKY | SURF_NOIMPACT, CONTENTS_SOLID),
+    ('textures/synth/nodrawcurve', SURF_NODRAW, CONTENTS_SOLID),
+    ('textures/synth/door', 0, CONTENTS_SOLID),
+]
+SHADER = {name: index for index, (name, _, _) in enumerate(SHADERS)}
+
+
+class Random:
+    """A fixed generator, so every run writes the same bytes."""
+
+    def __init__(self, seed):
+        self.state = seed & 0xffffffff or 1
+
+    def next(self):
+        self.state = (1103515245 * self.state + 12345) & 0x7fffffff
+        return self.state >> 8
+
+    def bytes(self, count):
+        return bytes(self.next() & 255 for _ in range(count))
+
+
+def f32(value):
+    return struct.unpack('<f', struct.pack('<f', value))[0]
+
+
+class Brush:
+    def __init__(self, mins, maxs, shader, extra=()):
+        self.mins, self.maxs, self.shader, self.extra = mins, maxs, shader, list(extra)
+
+    def contents(self):
+        return SHADERS[self.shader][2]
+
+
+class Bsp:
+    def __init__(self, seed):
+        self.random = Random(seed)
+        self.planes, self.plane_index = [], {}
+        self.brushes, self.brushsides = [], []
+        self.verts, self.indexes, self.surfaces = [], [], []
+        self.surface_bounds = []
+        self.fogs = []
+
+    # -- planes: q3map keeps each plane next to its flipped copy (x ^ 1)
+    def plane(self, normal, dist):
+        normal = tuple(f32(n) for n in normal)
+        dist = f32(dist)
+        key = (normal, dist)
+        if key not in self.plane_index:
+            flipped = (tuple(f32(-n) for n in normal), f32(-dist))
+            self.plane_index[key] = len(self.planes)
+            self.plane_index[flipped] = len(self.planes) + 1
+            self.planes += [key, flipped]
+        return self.plane_index[key]
+
+    def axial(self, axis, value, positive=True):
+        normal = [0.0, 0.0, 0.0]
+        normal[axis] = 1.0
+        index = self.plane(normal, value)
+        return index if positive else index ^ 1
+
+    def add_brush(self, brush):
+        first = len(self.brushsides)
+        # axial sides first, in the -x +x -y +y -z +z order fogs and CM_BoundBrush rely on
+        for axis in range(3):
+            self.brushsides.append((self.axial(axis, brush.mins[axis], False), brush.shader))
+            self.brushsides.append((self.axial(axis, brush.maxs[axis]), brush.shader))
+        for normal, dist in brush.extra:
+            self.brushsides.append((self.plane(normal, dist), brush.shader))
+        self.brushes.append((first, len(self.brushsides) - first, brush.shader))
+        return len(self.brushes) - 1
+
+    # -- draw surfaces
+    def vert(self, xyz, st, lightmap, normal, color):
+        self.verts.append((tuple(f32(v) for v in xyz), tuple(f32(v) for v in st), tuple(f32(v) for v in lightmap),
+                           tuple(f32(v) for v in normal), bytes(color)))
+
+    def add_surface(self, shader, kind, fog, points=(), indexes=(), lightmap=-1, lightmap_vecs=((0, 0, 0),) * 3,
+                    origin=(0, 0, 0), patch=(0, 0), color=(255, 255, 255, 255)):
+        first_vert, first_index = len(self.verts), len(self.indexes)
+        for x, y, z in points:
+            normal = lightmap_vecs[2] if kind == MST_PLANAR else (0, 0, 1)
+            self.vert((x, y, z), (x / 64.0, y / 64.0), ((x + 512) / 1024.0, (y + 512) / 1024.0), normal,
+                      (color[0], (color[1] + int(z)) & 255, color[2], color[3]))
+        self.indexes += list(indexes)
+        lx, ly = (self.random.next() % 4) * 32, (self.random.next() % 4) * 32
+        self.surfaces.append((shader, fog, kind, first_vert if points else 0, len(points),
+                              first_index if indexes else 0, len(indexes), lightmap, lx if lightmap >= 0 else 0,
+                              ly if lightmap >= 0 else 0, 16 if lightmap >= 0 else 0, 16 if lightmap >= 0 else 0,
+                              origin, lightmap_vecs, patch))
+        if points:
+            mins = [min(p[a] for p in points) for a in range(3)]
+            maxs = [max(p[a] for p in points) for a in range(3)]
+        else:
+            mins = maxs = list(origin)
+        self.surface_bounds.append((mins, maxs))
+        return len(self.surfaces) - 1
+
+    def face(self, shader, fog, corners, normal, lightmap):
+        count = len(corners)
+        indexes = []
+        for i in range(1, count - 1):
+            indexes += [0, i, i + 1]
+        return self.add_surface(shader, MST_PLANAR, fog, corners, indexes, lightmap,
+                                ((1, 0, 0), (0, 1, 0), normal), corners[0])
+
+    def patch(self, shader, fog, width, height, points, lod, lightmap):
+        assert len(points) == width * height
+        return self.add_surface(shader, MST_PATCH, fog, points, (), lightmap, (lod[0], lod[1], (0, 0, 0)),
+                                points[0], (width, height))
+
+    def soup(self, shader, fog, points, indexes):
+        return self.add_surface(shader, MST_TRIANGLE_SOUP, fog, points, indexes, -1)
+
+    def flare(self, fog, origin, normal, color):
+        return self.add_surface(SHADER['flareShader'], MST_FLARE, fog, (), (), -1, (color, (0, 0, 0), normal), origin)
+
+
+def overlaps(mins, maxs, region_mins, region_maxs, slack):
+    return all(mins[a] - slack < region_maxs[a] and maxs[a] + slack > region_mins[a] for a in range(3))
+
+
+def build_tree(bsp, world_brushes, world_surfaces, bounds, max_depth=7):
+    """A kd-tree on brush faces; leafs list every brush and surface near them."""
+    nodes, leafs, leafbrushes, leafsurfaces = [], [], [], []
+    values = [set(), set(), set()]
+    for brush in world_brushes:
+        for axis in range(3):
+            values[axis] |= {brush.mins[axis], brush.maxs[axis]}
+
+    def make_leaf(mins, maxs):
+        solid = any(not b.extra and b.contents() & CONTENTS_SOLID and
+                    all(b.mins[a] <= mins[a] and b.maxs[a] >= maxs[a] for a in range(3)) for b in world_brushes)
+        brushes = [i for i, b in enumerate(world_brushes) if overlaps(b.mins, b.maxs, mins, maxs, 1)]
+        surfaces = [] if solid else [s for s in world_surfaces
+                                     if overlaps(bsp.surface_bounds[s][0], bsp.surface_bounds[s][1], mins, maxs, 1)]
+        leafs.append([solid, mins, maxs, len(leafsurfaces), len(surfaces), len(leafbrushes), len(brushes)])
+        leafsurfaces.extend(surfaces)
+        leafbrushes.extend(brushes)
+        return -(len(leafs))  # -(leaf + 1)
+
+    def split(mins, maxs, depth):
+        if depth < max_depth:
+            axes = sorted(range(3), key=lambda a: maxs[a] - mins[a], reverse=True)
+            for axis in axes:
+                inside = sorted(v for v in values[axis] if mins[axis] < v < maxs[axis])
+                if inside:
+                    middle = (mins[axis] + maxs[axis]) / 2.0
+                    value = min(inside, key=lambda v: (abs(v - middle), v))
+                    index = len(nodes)
+                    nodes.append(None)
+                    front_mins, back_maxs = list(mins), list(maxs)
+                    front_mins[axis] = value
+                    back_maxs[axis] = value
+                    front = split(front_mins, maxs, depth + 1)
+                    back = split(mins, back_maxs, depth + 1)
+                    nodes[index] = (bsp.axial(axis, value), front, back, mins, maxs)
+                    return index
+        return make_leaf(mins, maxs)
+
+    split(list(bounds[0]), list(bounds[1]), 0)
+    return nodes, leafs, leafbrushes, leafsurfaces
+
+
+def room(seed, fogs=True, flare_fog=-1, lightmaps=3, file_order=FILE_ORDER, gridsize=(128, 128, 128)):
+    """The synthetic room; fogs=False with flare_fog=0 is q3dm17's flare layout."""
+    bsp = Bsp(seed)
+    fog_brush_index = 6
+    world = [
+        Brush((-528, -528, -16), (528, 528, 0), SHADER['textures/synth/floor']),
+        Brush((-528, -528, 384), (528, 528, 400), SHADER['textures/synth/sky']),
+        Brush((-528, -528, 0), (-512, 528, 384), SHADER['textures/synth/wall']),
+        Brush((512, -528, 0), (528, 528, 384), SHADER['textures/synth/wall']),
+        Brush((-512, -528, 0), (512, -512, 384), SHADER['textures/synth/wall']),
+        Brush((-512, 512, 0), (512, 528, 384), SHADER['textures/synth/wall']),
+        Brush((-448, -448, 0), (-304, -304, 128), SHADER['textures/synth/fog']),
+        Brush((-64, -64, 0), (64, 64, 128), SHADER['textures/synth/wall']),
+        Brush((200, -300, 0), (300, -200, 64), SHADER['noshader']),
+        # a wedge: an axial box with its top +x edge cut off
+        Brush((-300, 200, 0), (-200, 300, 96), SHADER['textures/synth/wall'],
+              [((math.sqrt(0.5), 0.0, math.sqrt(0.5)), (-200 + 48) * math.sqrt(0.5))]),
+        Brush((300, 300, 0), (448, 448, 48), SHADER['textures/synth/water']),
+        Brush((0, 300, 0), (96, 400, 96), SHADER['textures/synth/clip']),
+    ]
+    if not fogs:
+        world[fog_brush_index] = Brush((-448, -448, 0), (-304, -304, 128), SHADER['textures/synth/wall'])
+    for brush in world:
+        bsp.add_brush(brush)
+    if fogs:
+        bsp.fogs.append(('textures/synth/fog', fog_brush_index, 5))
+    fog = 0 if fogs else -1
+
+    def lm(index):
+        return index % lightmaps if lightmaps else -1
+
+    surfaces = []
+    # floor and walls seen from inside, with a pentagon on the pillar
+    surfaces.append(bsp.face(SHADER['textures/synth/floor'], -1,
+                             [(-512, -512, 0), (512, -512, 0), (512, 512, 0), (-512, 512, 0)], (0, 0, 1), lm(0)))
+    surfaces.append(bsp.face(SHADER['textures/synth/sky'], -1,
+                             [(-512, -512, 384), (-512, 512, 384), (512, 512, 384), (512, -512, 384)], (0, 0, -1), -1))
+    surfaces.append(bsp.face(SHADER['textures/synth/wall'], -1,
+                             [(-512, -512, 0), (-512, 512, 0), (-512, 512, 384), (-512, -512, 384)], (1, 0, 0), lm(1)))
+    surfaces.append(bsp.face(SHADER['textures/synth/wall'], -1,
+                             [(512, -512, 0), (512, -512, 384), (512, 512, 384), (512, 512, 0)], (-1, 0, 0), lm(2)))
+    surfaces.append(bsp.face(SHADER['textures/synth/wall'], -1,
+                             [(-64, -64, 0), (64, -64, 0), (64, -64, 96), (0, -64, 128), (-64, -64, 96)], (0, -1, 0),
+                             lm(1)))
+    surfaces.append(bsp.face(SHADER['noshader'], -1,
+                             [(200, -300, 64), (300, -300, 64), (300, -200, 64), (200, -200, 64)], (0, 0, 1), lm(0)))
+    # inside the fog volume
+    surfaces.append(bsp.face(SHADER['textures/synth/floor'], fog,
+                             [(-440, -440, 1), (-312, -440, 1), (-312, -312, 1), (-440, -312, 1)], (0, 0, 1), lm(2)))
+    # an LOD group of two arches; the second's far edge curves more, so it has
+    # more columns than the first along the shared edge, which gets stitched
+    group = ((-256, -256, 0), (64, 128, 224))
+    rows = [(-256, 0), (-64, 96), (128, 0)]
+    arch = []
+    for j, y in enumerate((-256, -192, -128)):
+        for x, z in rows:
+            arch.append((x, y, 32 + z * 0.5 + j * 4))
+    surfaces.append(bsp.patch(SHADER['textures/synth/curve'], -1, 3, 3, arch, group, lm(0)))
+    # it starts on the first arch's last row and bulges more and more after it
+    arch2 = list(arch[6:9])
+    for j, y in ((1, 0), (2, 128)):
+        for x, z in rows:
+            arch2.append((x, y, 32 + z * (0.5 + j)))
+    surfaces.append(bsp.patch(SHADER['textures/synth/curve'], -1, 3, 3, arch2, group, lm(1)))
+    # a 5x3 patch curved along both axes
+    wave = []
+    for j in range(3):
+        for i in range(5):
+            wave.append((200 + i * 48, 100 + j * 64, 160 + (32 if i % 2 else 0) + (24 if j == 1 else 0)))
+    surfaces.append(bsp.patch(SHADER['textures/synth/curve'], -1, 5, 3, wave, ((200, 100, 160), (392, 228, 216)),
+                              lm(2)))
+    # a wrapped ring: the last column is the first
+    ring = []
+    corners = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1), (1, 0)]
+    for j in range(3):
+        for cx, cy in corners:
+            ring.append((-200 + cx * 40, 0 + cy * 40, 200 + j * 48))
+    surfaces.append(bsp.patch(SHADER['textures/synth/curve'], -1, 9, 3, ring, ((-240, -40, 200), (-160, 40, 296)),
+                              lm(1)))
+    # flat, and nodraw (still solid to collision)
+    flat = [(300 + i * 32, -100 + j * 32, 8) for j in range(3) for i in range(3)]
+    surfaces.append(bsp.patch(SHADER['textures/synth/curve'], -1, 3, 3, flat, ((300, -100, 8), (364, -36, 8)), lm(0)))
+    hidden = [(-100 + i * 40, 350 + j * 40, 64 + (40 if i == 1 and j == 1 else 0)) for j in range(3) for i in range(3)]
+    surfaces.append(bsp.patch(SHADER['textures/synth/nodrawcurve'], -1, 3, 3, hidden, ((-100, 350, 64), (-20, 430, 104)),
+                              -1))
+    # triangle soups: a pyramid, and a strip in the fog
+    surfaces.append(bsp.soup(SHADER['textures/synth/wall'], -1,
+                             [(100, 100, 0), (164, 100, 0), (132, 164, 0), (132, 124, 64)],
+                             [0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 2, 1]))
+    surfaces.append(bsp.soup(SHADER['textures/synth/wall'], fog,
+                             [(-430, -430, 20), (-330, -430, 20), (-430, -330, 30), (-330, -330, 30)],
+                             [0, 1, 2, 2, 1, 3]))
+    # flares
+    for index, (origin, normal) in enumerate((((0, 0, 300), (0, 0, -1)), ((-400, -400, 64), (0, 0, 1)),
+                                               ((400, -400, 200), (-1, 0, 0)))):
+        surfaces.append(bsp.flare(flare_fog if not fogs else (fog if index == 1 else -1), origin, normal,
+                                  (1.0, 0.5 + index * 0.25, 0.25)))
+    world_surfaces = list(surfaces)
+
+    # submodels: a door, and a two-brush platform
+    door = Brush((-16, -500, 0), (16, -400, 128), SHADER['textures/synth/door'])
+    plat = [Brush((380, -100, 0), (460, -20, 16), SHADER['textures/synth/door']),
+            Brush((380, -20, 0), (460, 60, 32), SHADER['textures/synth/door'])]
+    first_model_brush = len(bsp.brushes)
+    bsp.add_brush(door)
+    for brush in plat:
+        bsp.add_brush(brush)
+    door_face = bsp.face(SHADER['textures/synth/door'], -1,
+                         [(16, -500, 0), (16, -400, 0), (16, -400, 128), (16, -500, 128)], (1, 0, 0), lm(0))
+    plat_face = bsp.face(SHADER['textures/synth/door'], -1,
+                         [(380, -100, 16), (460, -100, 16), (460, -20, 16), (380, -20, 16)], (0, 0, 1), lm(1))
+
+    bounds = ((-528, -528, -16), (528, 528, 400))
+    nodes, leafs, leafbrushes, leafsurfaces = build_tree(bsp, world, world_surfaces, bounds)
+    clusters = 0
+    for leaf in leafs:
+        if leaf[0]:
+            leaf.append((-1, -1))
+        else:
+            center = (leaf[1][0] + leaf[2][0]) / 2.0
+            leaf.append((clusters, 0 if center < -170 else 1 if center < 170 else 2))
+            clusters += 1
+
+    models = [(bounds, 0, len(world_surfaces), 0, len(world)),
+              ((door.mins, door.maxs), door_face, 1, first_model_brush, 1),
+              (((380, -100, 0), (460, 60, 32)), plat_face, 1, first_model_brush + 1, 2)]
+
+    entities = ('{\n"classname" "worldspawn"\n"message" "synthetic equivalence room"\n"gridsize" "%d %d %d"\n' % gridsize +
+                '"remapshader" "textures/synth/door;textures/synth/wall"\n'
+                '"vertexremapshader" "textures/synth/curve;textures/synth/floor"\n}\n'
+                '{\n"classname" "info_player_deathmatch"\n"origin" "0 -200 24"\n"angle" "90"\n}\n'
+                '{\n"classname" "func_door"\n"model" "*1"\n"angle" "90"\n}\n'
+                '{\n"classname" "func_plat"\n"model" "*2"\n}\n'
+                '{\n"classname" "light"\n"origin" "0 0 300"\n"light" "300"\n}\n')
+    # the engine's light grid dimensions
+    grid = 1
+    for axis in range(3):
+        origin = gridsize[axis] * math.ceil(bounds[0][axis] / float(gridsize[axis]))
+        top = gridsize[axis] * math.floor(bounds[1][axis] / float(gridsize[axis]))
+        grid *= int((top - origin) / gridsize[axis]) + 1
+    cluster_bytes = ((clusters + 63) & ~63) >> 3
+    rows = []
+    for i in range(clusters):
+        row = bytearray(bsp.random.bytes(cluster_bytes))
+        row[i >> 3] |= 1 << (i & 7)
+        for j in range(clusters, cluster_bytes * 8):
+            row[j >> 3] &= ~(1 << (j & 7)) & 255
+        rows.append(bytes(row))
+
+    lumps = {}
+    lumps[LUMP_ENTITIES] = entities.encode() + b'\0'
+    lumps[LUMP_SHADERS] = b''.join(struct.pack('<64sii', n.encode(), s, c) for n, s, c in SHADERS)
+    lumps[LUMP_PLANES] = b''.join(struct.pack('<4f', *n, d) for n, d in bsp.planes)
+    lumps[LUMP_NODES] = b''.join(struct.pack('<3i3i3i', p, f, b, *[int(v) for v in mins], *[int(v) for v in maxs])
+                                 for p, f, b, mins, maxs in nodes)
+    lumps[LUMP_LEAFS] = b''.join(struct.pack('<2i3i3i4i', ca[0], ca[1], *[int(v) for v in mins],
+                                             *[int(v) for v in maxs], fs, ns, fb, nb)
+                                 for _, mins, maxs, fs, ns, fb, nb, ca in leafs)
+    lumps[LUMP_LEAFSURFACES] = struct.pack('<%di' % len(leafsurfaces), *leafsurfaces)
+    lumps[LUMP_LEAFBRUSHES] = struct.pack('<%di' % len(leafbrushes), *leafbrushes)
+    lumps[LUMP_MODELS] = b''.join(struct.pack('<6f4i', *mb[0], *mb[1], fs, ns, fb, nb) for mb, fs, ns, fb, nb in models)
+    lumps[LUMP_BRUSHES] = b''.join(struct.pack('<3i', *b) for b in bsp.brushes)
+    lumps[LUMP_BRUSHSIDES] = b''.join(struct.pack('<2i', *s) for s in bsp.brushsides)
+    lumps[LUMP_DRAWVERTS] = b''.join(struct.pack('<3f2f2f3f', *x, *s, *l, *n) + c for x, s, l, n, c in bsp.verts)
+    lumps[LUMP_DRAWINDEXES] = struct.pack('<%di' % len(bsp.indexes), *bsp.indexes)
+    lumps[LUMP_FOGS] = b''.join(struct.pack('<64sii', n.encode(), b, s) for n, b, s in bsp.fogs)
+    lumps[LUMP_SURFACES] = b''.join(struct.pack('<12i3f9f2i', *s[:12], *s[12], *[v for vec in s[13] for v in vec], *s[14])
+                                    for s in bsp.surfaces)
+    lumps[LUMP_LIGHTMAPS] = bsp.random.bytes(128 * 128 * 3 * lightmaps)
+    lumps[LUMP_LIGHTGRID] = bsp.random.bytes(grid * 8)
+    lumps[LUMP_VISIBILITY] = struct.pack('<2i', clusters, cluster_bytes) + b''.join(rows) if clusters else b''
+
+    header_size = 8 + 17 * 8
+    body, directory = bytearray(), [None] * 17
+    for lump in file_order:
+        data = lumps[lump]
+        directory[lump] = (header_size + len(body), len(data))
+        body += data + b'\0' * ((4 - len(data) % 4) % 4)
+    header = b'IBSP' + struct.pack('<i', 46) + b''.join(struct.pack('<2i', *entry) for entry in directory)
+    return header + bytes(body)
+
+
+def write_paks(directory):
+    """pak0.pk3 and pak1.pk3; returns the qpaths of the maps that should win."""
+    os.makedirs(directory, exist_ok=True)
+    maps = {
+        'maps/synth_room.bsp': room(1),
+        'maps/synth_flarefog.bsp': room(2, fogs=False, flare_fog=0),
+        # retail made the second lightmap from the 48 KB after the one there
+        # is, so they have to be in the file: first, and a finer light grid
+        'maps/synth_onelightmap.bsp': room(3, lightmaps=1, gridsize=(32, 32, 64), file_order=(LUMP_LIGHTMAPS,) + tuple(
+            lump for lump in FILE_ORDER if lump != LUMP_LIGHTMAPS)),
+    }
+    with zipfile.ZipFile(os.path.join(directory, 'pak0.pk3'), 'w', zipfile.ZIP_DEFLATED) as pak:
+        # replaced by pak1's copy; both builds would reject this one, differently
+        pak.writestr('maps/synth_room.bsp', b'IBSP' + struct.pack('<i', 45) + b'\0' * 136)
+        pak.writestr('maps/synth_flarefog.bsp', maps['maps/synth_flarefog.bsp'])
+        # a map both builds reject
+        pak.writestr('maps/synth_version45.bsp', b'IBSP' + struct.pack('<i', 45) + b'\0' * 136)
+        pak.writestr('levelshots/', b'')
+    with zipfile.ZipFile(os.path.join(directory, 'pak1.pk3'), 'w', zipfile.ZIP_DEFLATED) as pak:
+        pak.writestr('maps/synth_room.bsp', maps['maps/synth_room.bsp'])
+        pak.writestr('maps/synth_onelightmap.bsp', maps['maps/synth_onelightmap.bsp'])
+    return sorted(maps) + ['maps/synth_version45.bsp']
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    print('\n'.join(write_paks(sys.argv[1])))

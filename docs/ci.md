@@ -12,18 +12,68 @@ merging several PRs in a row never cancels or drops a master run.
 
 ## Real content
 
-Game data cannot be committed, so `tests/run_real_content_tests.sh` skips
-unless `Q3_DEMO_PAK0` names the Quake III demo's `pak0.pk3`, or
-`Q3_RETAIL_BASEQ3` a `baseq3` with the retail paks, and CI does not run it. Run
-it by hand after changing a loader or validator, on retail data if there is any:
-the demo pak has no optimized AAS files, and missed that retail bots could not
-load. `Q3_REAL_CONTENT_MAPS` limits it to the maps named. It links the engine as
-`CMakeLists.txt` does, with `tests/real_content_sys.c` in place of `code/mac`
-and a no-op GL, runs a bot match on each map with a bot file, a disconnect and a
-clean quit, with `sv_pure` on and the static modules standing for the stock
-QVMs, then walks the menus with seeded input. It takes a few minutes. Bots carry
-over between maps, so a run ends with a full server on small maps too. Each map
-has to start, and any error but the final disconnect fails the run.
+Game data cannot be committed. Two checks take it from `Q3_DEMO_PAK0`, the
+Quake III demo's `pak0.pk3`, or `Q3_RETAIL_BASEQ3`, a `baseq3` with the retail
+paks, and skip without either; `Q3_REAL_CONTENT_MAPS` limits them to the maps
+named. Run them by hand after changing a loader or validator, on retail data if
+there is any: the demo pak has no optimized AAS files, and missed that retail
+bots could not load.
+
+`tests/run_real_content_tests.sh` links the engine as `CMakeLists.txt` does,
+with `tests/real_content_sys.c` in place of `code/mac` and a no-op GL, runs a
+bot match on each map with a bot file, a disconnect and a clean quit, with
+`sv_pure` on and the static modules standing for the stock QVMs, then walks the
+menus with seeded input. It takes a few minutes. Bots carry over between maps,
+so a run ends with a full server on small maps too. Each map has to start, and
+any error but the final disconnect fails the run.
+
+`tests/real_content_equivalence.py` (issue #253) loads each map with this
+tree's collision and renderer world loaders and with id's 1.32c code
+(`dbe4ddb`), and fails on any difference that
+`tests/real_content_allowlist.txt` does not allow. The baseline commit must be
+in the clone: `git fetch --depth=1 origin
+dbe4ddb10315479fc00086f08e25d968b4b43c49`, or pass `--fetch-baseline`. The
+collision harness prints the loaded structures, patch collision and hashed
+results of seeded point, box, capsule and step traces, point and area queries;
+the world harness loads each map at five overbright settings and with
+`r_vertexLight`, and prints the lightmap uploads, shader requests, every
+surface, the tree, fogs, visibility, light grid and the hunk bytes outside
+grid structures. The current build has AddressSanitizer and
+UndefinedBehaviorSanitizer, the baseline AddressSanitizer, and a crash in
+either fails the input. On hosts retail never ran on, the baseline gets the
+few explicit fixes listed in the driver's `BASELINE_SHIMS` (a 32-bit `long`
+on LP64, and the Linux PowerPC byte-order header), which current also has.
+
+Other loaders (AAS, models, images, RoQ, bot files) can be added as harnesses:
+one C file in `tests/` that includes `tests/real_content_harness.h` and runs
+as `harness [--traces N] <data directory> <qpath>...`, printing one
+`<qpath> <name>.<key> <value>` line per key and input, and a `Harness` entry in
+the driver naming the tree sources it links, the directories its headers need
+and a pattern for the pk3 entries it reads. The driver builds it against both
+trees with `REAL_CONTENT_BASELINE` set to 1 or 0. An allow-list entry gives the
+input, key, baseline and current values (`*` matches any text), how many keys
+it allows on each input, a commit or issue, and the reason.
+
+The host jobs check the comparison itself on every PR with
+`tests/run_real_content_equivalence_tests.sh`, on maps that
+`tests/real_content_synthetic.py` generates. It fetches the baseline commit
+if the shallow checkout lacks it, and fails rather than skips without it. It
+needs every difference on those maps to be allowed, and the comparison to
+fail for an unallowed difference, an entry with the wrong count or values, a
+stale entry, and a current tree with a changed trace epsilon and the q3dm17
+flare fog clamp (#284) reverted. On the ppc32 job the baseline is retail's
+big-endian code.
+
+The `Real content (demo pak)` job runs both checks on the demo's `pak0.pk3`
+when the `Q3_DEMO_MIRROR` secret, a base URL, is set. It downloads
+`pak0.pk3` from there, checks its SHA-256 against the `Q3_DEMO_PAK0_SHA256`
+repository variable and fails when the secret is set without the variable,
+checks the engine's own demo pak checksum, and keeps the verified pak in the
+repository's Actions cache. Pull requests from forks get no secrets, so there
+the job notes that it skipped and passes. It is not a required check. Before
+setting the secret, the maintainer has to confirm that the demo's license
+allows this use: downloading the pak in CI, caching it there and running
+these checks on it.
 
 ## Required checks
 
