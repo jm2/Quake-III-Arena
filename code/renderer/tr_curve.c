@@ -283,6 +283,21 @@ static void PutPointsOnCurve( drawVert_t	ctrl[MAX_GRID_SIZE][MAX_GRID_SIZE],
 }
 
 /*
+A grid stays in the zone from R_CreateSurfaceGridMesh until R_LoadSurfaces
+moves it to the hunk (R_MovePatchSurfacesToHunk). A world load that runs out of
+hunk before then ends in ERR_DROP and never comes back for its grids, so every
+zone grid is linked here until it is freed, and RE_Shutdown, which the ERR_DROP
+path always runs, frees what is left (R_FreeZoneGrids). The link sits in the
+grid's own zone block, just before the grid, and is two pointers long, which
+keeps the grid aligned.
+*/
+typedef struct zoneGrid_s {
+	struct zoneGrid_s	*prev, *next;
+} zoneGrid_t;
+
+static zoneGrid_t	s_zoneGrids = { &s_zoneGrids, &s_zoneGrids };
+
+/*
 =================
 R_CreateSurfaceGridMesh
 =================
@@ -293,12 +308,16 @@ srfGridMesh_t *R_CreateSurfaceGridMesh(int width, int height,
 	drawVert_t	*vert;
 	vec3_t		tmpVec;
 	srfGridMesh_t *grid;
+#ifdef PATCH_STITCHING
+	zoneGrid_t	*link;
+#endif
 
 	// copy the results out to a grid
 	size = (width * height - 1) * sizeof( drawVert_t ) + sizeof( *grid );
 
 #ifdef PATCH_STITCHING
-	grid = /*ri.Hunk_Alloc*/ ri.Malloc( size );
+	link = /*ri.Hunk_Alloc*/ ri.Malloc( sizeof( *link ) + size );
+	grid = (srfGridMesh_t *)( link + 1 );
 	Com_Memset(grid, 0, size);
 
 	grid->widthLodError = /*ri.Hunk_Alloc*/ ri.Malloc( width * 4 );
@@ -306,6 +325,12 @@ srfGridMesh_t *R_CreateSurfaceGridMesh(int width, int height,
 
 	grid->heightLodError = /*ri.Hunk_Alloc*/ ri.Malloc( height * 4 );
 	Com_Memcpy( grid->heightLodError, errorTable[1], height * 4 );
+
+	// linked only once it has all three blocks, for R_FreeSurfaceGridMesh
+	link->prev = &s_zoneGrids;
+	link->next = s_zoneGrids.next;
+	link->next->prev = link;
+	s_zoneGrids.next = link;
 #else
 	grid = ri.Hunk_Alloc( size );
 	Com_Memset(grid, 0, size);
@@ -347,9 +372,27 @@ R_FreeSurfaceGridMesh
 =================
 */
 void R_FreeSurfaceGridMesh( srfGridMesh_t *grid ) {
+	zoneGrid_t	*link = (zoneGrid_t *)grid - 1;
+
+	link->prev->next = link->next;
+	link->next->prev = link->prev;
 	ri.Free(grid->widthLodError);
 	ri.Free(grid->heightLodError);
-	ri.Free(grid);
+	ri.Free(link);
+}
+
+/*
+=================
+R_FreeZoneGrids
+
+Frees the zone grids of a world load that ended in ERR_DROP. A load that
+finished moved them all to the hunk, and leaves none.
+=================
+*/
+void R_FreeZoneGrids( void ) {
+	while ( s_zoneGrids.next != &s_zoneGrids ) {
+		R_FreeSurfaceGridMesh( (srfGridMesh_t *)( s_zoneGrids.next + 1 ) );
+	}
 }
 
 /*

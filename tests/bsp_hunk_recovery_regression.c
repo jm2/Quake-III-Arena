@@ -13,20 +13,22 @@
  * each R_Load* step, the failing map's ERR_DROP must be followed by a map that
  * fits loading exactly as after a fresh start: tr, the world, the hunk marks
  * and every byte of permanent hunk memory.
- * The zone is outside that path: patch grids not yet moved to the hunk and a
- * texture not yet uploaded stay allocated, as in 1.32c. The test allows that
- * only for R_LoadSurfaces failures and prints what was left. */
+ * Issue #599: the zone too. What the failed load held there, the patch grids
+ * not yet moved to the hunk and a texture not yet uploaded, must be freed on
+ * that path (RE_Shutdown frees them), so no renderer zone block is left after
+ * any failure; 1.32c left them. A load that finished, the map change after it,
+ * a vid_restart and a quit must free none. The zone stub poisons and frees each
+ * block it releases, so a block used after its release is an ASan report. */
 #define BSP_FIXTURE_NATIVE_COMMON
 #include "bsp_fixture.h"
 #include "../code/qcommon/common.c"
 #include "renderer_init_gl_stub.h"
 #include "../code/renderer/tr_bsp.c"
 #include "../code/renderer/tr_curve.c"
+#include "../code/client/client.h"
 #include <stdint.h>
 
-void CL_StartHunkUsers(void);
 void QDECL CL_RefPrintf(int level,const char *format,...);
-extern refexport_t re;
 
 /* Globals of the renderer units this test does not link. */
 trGlobals_t tr;
@@ -68,9 +70,10 @@ void (*qglTexParameterf)(GLenum,GLenum,GLfloat)=GLParameter;
 void (*qglTexParameterfv)(GLenum,GLenum,const GLfloat *)=GLParameters;
 
 /* Platform, back end, scene, fonts and image decoders. */
-static int glimpInits;
+static int glimpInits,glimpShutdowns,closing;
 void GLimp_Init(void) { glimpInits++;glConfig.vidWidth=640;glConfig.vidHeight=480;glConfig.colorBits=32;glConfig.depthBits=24;glConfig.maxActiveTextures=1;Q_strncpyz(glConfig.renderer_string,"fixture",sizeof(glConfig.renderer_string)); }
-void GLimp_Shutdown(void) { Check(0,"window destroyed"); }
+/* As mac_glimp.c: the window and the GL config go, so R_Init makes them again. */
+void GLimp_Shutdown(void) { Check(closing,"window destroyed only by vid_restart or a quit");glimpShutdowns++;Com_Memset(&glConfig,0,sizeof(glConfig)); }
 void GLimp_SetGamma(unsigned char red[256],unsigned char green[256],unsigned char blue[256]) { (void)red;(void)green;(void)blue; }
 void GL_Bind(image_t *image) { (void)image; }
 void GL_SelectTexture(int unit) { (void)unit; }
@@ -136,21 +139,22 @@ static void *Temporary(int size,qboolean file) { int index=numEvents++,started=f
 static void *RendererTemp(int size) { return Temporary(size,qfalse); }
 static void *RendererHunk(int size,ha_pref preference) { int index=numEvents++,started=Started();lastSize=size;lastTemporary=qfalse;return Record(index,started,qfalse,Hunk_Alloc(size,preference)); }
 
-/* ri.Malloc is Z_TagMalloc(TAG_RENDERER) in the engine, which nothing frees on
- * ERR_DROP. Keep what is live: the patch grids tr_curve.c makes and the texture
- * R_LoadTGA decodes, both freed by the load that made them once it is done. */
+/* ri.Malloc is Z_TagMalloc(TAG_RENDERER) in the engine. Keep what is live: the
+ * patch grids tr_curve.c makes and the texture R_LoadTGA decodes. A release
+ * fills the block with 0xaa, as Z_Free does, and frees it, so a later use of it
+ * is an ASan report and reads garbage without one. */
 typedef struct { void *p;int size;qboolean texture; } block_t;
 static block_t heap[64];
-static int heapLive;
+static int heapLive,heapFrees;
 static void *RendererMalloc(int size) {
 	block_t *b;Check(size>0 && heapLive<64,"bounded renderer heap");b=heap+heapLive++;
 	b->p=calloc(1,size);b->size=size;b->texture=decoding;Check(b->p!=NULL,"renderer heap");return b->p;
 }
-static void RendererFree(void *pointer) { int i;for(i=0;i<heapLive;i++)if(heap[i].p==pointer) { free(pointer);heap[i]=heap[--heapLive];return; }Check(0,"unowned renderer heap release"); }
+static void RendererFree(void *pointer) { int i;for(i=0;i<heapLive;i++)if(heap[i].p==pointer) { memset(pointer,0xaa,heap[i].size);free(pointer);heap[i]=heap[--heapLive];heapFrees++;return; }Check(0,"unowned renderer heap release"); }
 
 /* Client, server, sound and system services around Com_Error and CL_FlushMemory. */
 static cvar_t clientRunning={.integer=1},serverRunning;
-static int drops,dropEvent,dropSize,dropHeap,flushes,restarts,fakeTime;
+static int drops,dropEvent,dropSize,dropHeap,dropTextures,dropBytes,dropFrees,flushes,restarts,fakeTime;
 static qboolean expectDrop,dropLoaded,dropTemporary;
 static world_t *dropWorld;
 static char dropMessage[MAXPRINTMSG];
@@ -158,8 +162,12 @@ int cl_connectedToPureServer,g_console_field_width;
 field_t g_consoleField;
 vm_t *uivm;
 void SV_Shutdown(char *message) {
+	int i;
 	Check(expectDrop && !drops,"one ERR_DROP from the failing load");
-	drops++;dropEvent=numEvents;dropSize=lastSize;dropHeap=heapLive;dropTemporary=lastTemporary;dropLoaded=tr.worldMapLoaded;dropWorld=tr.world;Q_strncpyz(dropMessage,message,sizeof(dropMessage));
+	drops++;dropEvent=numEvents;dropSize=lastSize;dropTemporary=lastTemporary;dropLoaded=tr.worldMapLoaded;dropWorld=tr.world;Q_strncpyz(dropMessage,message,sizeof(dropMessage));
+	/* What the failed load holds in the zone when the ERR_DROP starts. */
+	dropHeap=heapLive;dropFrees=heapFrees;dropTextures=dropBytes=0;
+	for(i=0;i<heapLive;i++) { dropTextures+=heap[i].texture;dropBytes+=heap[i].size; }
 	/* sv_init.c: a running local server stops, so CL_FlushMemory clears the whole hunk. */
 	serverRunning.integer=0;
 }
@@ -280,20 +288,35 @@ static void Valid(void) {
 }
 
 /* Everything a load leaves: tr, the world, the hunk marks and permanent bytes. */
-typedef struct { trGlobals_t tr;world_t world;hunkUsed_t low,high;qboolean lowPermanent;byte *bytes;int length; } snapshot_t;
-static snapshot_t fresh,recovered;
+typedef struct { trGlobals_t tr;world_t world;hunkUsed_t low,high;qboolean lowPermanent;byte *bytes;int length; } loadState_t;
+static loadState_t fresh,recovered;
 static int failures;
-static void Snapshot(snapshot_t *s) {
+static void Snapshot(loadState_t *s) {
 	free(s->bytes);memcpy(&s->tr,&tr,sizeof(tr));memcpy(&s->world,&s_worldData,sizeof(s_worldData));s->low=hunk_low;s->high=hunk_high;s->lowPermanent=hunk_permanent==&hunk_low;
 	s->length=hunk_low.permanent+hunk_high.permanent;s->bytes=malloc(s->length);Check(s->bytes!=NULL,"snapshot");
 	memcpy(s->bytes,s_hunkData,hunk_low.permanent);memcpy(s->bytes+hunk_low.permanent,s_hunkData+s_hunkTotal-hunk_high.permanent,hunk_high.permanent);
 }
-static int Same(const snapshot_t *a,const snapshot_t *b) {
+static int Same(const loadState_t *a,const loadState_t *b) {
 	return !memcmp(&a->tr,&b->tr,sizeof(a->tr)) && !memcmp(&a->world,&b->world,sizeof(a->world)) && !memcmp(&a->low,&b->low,sizeof(a->low)) && !memcmp(&a->high,&b->high,sizeof(a->high)) && a->lowPermanent==b->lowPermanent && a->length==b->length && !memcmp(a->bytes,b->bytes,a->length);
 }
+/* Reads every patch grid of the world, its LOD errors too, so a grid the world
+ * uses that was freed is an ASan report. */
+static int Grids(void) {
+	int i,j,count=0;volatile float sum=0;const srfGridMesh_t *grid;
+	for(i=0;i<s_worldData.numsurfaces;i++) {
+		grid=(const srfGridMesh_t *)s_worldData.surfaces[i].data;
+		if(grid->surfaceType!=SF_GRID) continue;
+		for(j=0;j<grid->width;j++)sum+=grid->widthLodError[j];
+		for(j=0;j<grid->height;j++)sum+=grid->heightLodError[j];
+		for(j=0;j<grid->width*grid->height;j++)sum+=grid->verts[j].xyz[0]+grid->verts[j].xyz[1]+grid->verts[j].st[0];
+		count+=grid->width>1 && grid->height>1;
+	}
+	(void)sum;return count;
+}
 static void Fits(void) {
-	int i,before=heapLive;memcpy(source,saved,fitSize);sourceSize=fitSize;numEvents=0;RE_LoadWorldMap("maps/fits.bsp");
-	Check(tr.worldMapLoaded && tr.world==&s_worldData && loadStack==failures && heapLive==before,"the map that fits loads and returns its file and heap");
+	int i;memcpy(source,saved,fitSize);sourceSize=fitSize;numEvents=0;RE_LoadWorldMap("maps/fits.bsp");
+	Check(tr.worldMapLoaded && tr.world==&s_worldData && loadStack==failures && !heapLive,"the map that fits loads and returns its file and heap");
+	Check(Grids()==1,"the world's patch grid is in use and readable");
 	Check(s_worldData.numShaders==2 && s_worldData.numsurfaces==4 && s_worldData.numDecisionNodes==1 && s_worldData.numnodes==2 && s_worldData.numfogs==2 && s_worldData.nummarksurfaces==4 && s_worldData.numClusters==1 && s_worldData.lightGridData && !strcmp(s_worldData.entityString,worldspawn),"world counts");
 	Check(s_worldData.surfaces[0].data && *s_worldData.surfaces[0].data==SF_FACE && *s_worldData.surfaces[1].data==SF_GRID && *s_worldData.surfaces[2].data==SF_TRIANGLES && *s_worldData.surfaces[3].data==SF_FLARE && s_worldData.surfaces[2].fogIndex==1,"world surfaces");
 	Check(tr.numModels==4 && tr.models[1]->bmodel==s_worldData.bmodels && tr.numLightmaps==2 && tr.lightmaps[0] && tr.lightmaps[1] && tr.lightmaps[0]!=tr.lightmaps[1],"registered models and lightmaps");
@@ -301,15 +324,20 @@ static void Fits(void) {
 	Check(i<tr.numImages && tr.images[i]->width==16,"the map's texture uploaded");
 }
 
-int main(void) {
-	static byte *arena;
-	int i,j,total,booted,targets=0,covered[STEPS]={0},running=0,extra,low,high,leaking=0,blocks=0,textures=0,bytes=0;
-	/* As CL_InitRef wires the renderer and Com_Init the client and server cvars. */
+/* As CL_InitRef wires the renderer. */
+static void Wire(void) {
 	ri.Cmd_AddCommand=RendererCommand;ri.Cmd_RemoveCommand=Cmd_RemoveCommand;ri.Printf=CL_RefPrintf;ri.Error=Com_Error;ri.Milliseconds=RendererMilliseconds;
 	ri.Malloc=RendererMalloc;ri.TryMalloc=RendererMalloc;ri.Free=RendererFree;ri.Hunk_Alloc=RendererHunk;ri.Hunk_AllocateTempMemory=RendererTemp;ri.Hunk_FreeTempMemory=Hunk_FreeTempMemory;
 	ri.FS_ReadFile=MapRead;ri.FS_FreeFile=MapFree;ri.FS_ListFiles=NoFiles;ri.FS_FreeFileList=FreeNoFiles;ri.Cvar_Get=RendererCvar;ri.Cvar_Set=RendererCvarSet;
 	re.Shutdown=RE_Shutdown;re.BeginRegistration=RE_BeginRegistration;re.RegisterShader=RE_RegisterShader;
-	com_cl_running=&clientRunning;com_sv_running=&serverRunning;
+}
+
+int main(void) {
+	static byte *arena;
+	static loadState_t restarted;
+	int i,j,total,booted,targets=0,covered[STEPS]={0},running=0,extra,low,high,holding=0,blocks=0,textures=0,bytes=0,freed;
+	/* As CL_InitRef wires the renderer and Com_Init the client and server cvars. */
+	Wire();com_cl_running=&clientRunning;com_sv_running=&serverRunning;
 	/* As Com_InitHunkMemory: R_Init's back-end data and 1 MB more, cacheline aligned. */
 	total=((int)(sizeof(backEndData_t)+MAX_POLYS*sizeof(srfPoly_t)+MAX_POLYVERTS*sizeof(polyVert_t))+(1<<20))&~31;
 	arena=calloc(total+31,1);Check(arena!=NULL,"hunk");s_hunkData=(byte *)(((uintptr_t)arena+31)&~(uintptr_t)31);s_hunkTotal=total;Hunk_Clear();
@@ -320,6 +348,15 @@ int main(void) {
 	Check(tr.registered && !tr.worldMapLoaded && !tr.world && tr.numModels==1 && glimpInits==1 && restarts==1,"renderer started");
 	recording=1;Fits();recording=0;Steps();Snapshot(&fresh);
 	Check(numEvents>20 && events[0].step==STEP_FILE && events[0].temporary,"recorded load events");
+
+	/* vid_restart after the load, as CL_Vid_Restart_f with no local server: the
+	 * renderer and its window go, the hunk is cleared, and they start again.
+	 * Wire stands in for CL_InitRef. */
+	freed=heapFrees;closing=1;CL_ShutdownRef();closing=0;
+	cls.rendererStarted=cls.uiStarted=cls.cgameStarted=cls.soundRegistered=qfalse;Hunk_Clear();Wire();CL_StartHunkUsers();
+	Check(glimpShutdowns==1 && glimpInits==2 && tr.registered && !tr.worldMapLoaded && s_hunkTotal-Hunk_MemoryRemaining()==booted,"vid_restart restarts the renderer and its window");
+	Check(heapFrees==freed && !heapLive,"vid_restart after a load frees no renderer heap");
+	Fits();Snapshot(&restarted);Check(Same(&fresh,&restarted),"map after a vid_restart loads exactly as after a fresh start");
 
 	for(i=0;i<numEvents;running=running>events[i].need?running:events[i].need,i++) {
 		/* Only an event that needs more than every one before it can fail first. */
@@ -334,7 +371,8 @@ int main(void) {
 		for(j=0;j<i;j++)Check(events[j].need+extra+(events[j].step>=STEP_ENTITIES?Hunk_AllocationSize(sizeof(worldspawn)+extra)-Hunk_AllocationSize(sizeof(worldspawn)):0)<=total,"earlier allocations still fit");
 
 		/* A map change, as CL_DownloadsComplete makes, then the map that does not fit. */
-		CL_FlushMemory();Check(!tr.worldMapLoaded && s_hunkTotal-Hunk_MemoryRemaining()==booted,"map change restarts the renderer");
+		freed=heapFrees;CL_FlushMemory();Check(!tr.worldMapLoaded && s_hunkTotal-Hunk_MemoryRemaining()==booted,"map change restarts the renderer");
+		Check(heapFrees==freed && !heapLive,"a map change after a load frees no renderer heap");
 		/* Alternately with a local server, as in a single player game, and connected to another. */
 		Pad(extra);Valid();numEvents=0;drops=0;expectDrop=qtrue;j=flushes;serverRunning.integer=targets&1;
 		if(!setjmp(abortframe)) { RE_LoadWorldMap("maps/too-big.bsp");Check(0,"map larger than the hunk loaded"); }
@@ -344,13 +382,12 @@ int main(void) {
 		Check(dropLoaded && !dropWorld,"failure inside R_Load*: worldMapLoaded set and tr.world NULL");
 		/* The ERR_DROP path ran CL_FlushMemory: the renderer and the hunk are as at the start. */
 		Check(flushes==j+1 && serverRunning.integer==0 && tr.registered && !tr.worldMapLoaded && !tr.world && tr.numModels==1 && s_hunkTotal-Hunk_MemoryRemaining()==booted && hunk_temp->temp==hunk_temp->permanent,"ERR_DROP path restarted the renderer and cleared the hunk");
-		/* The zone is not part of what the ERR_DROP path clears: what the failed
-		 * load had there stays allocated. Only R_LoadSurfaces has any: patch grids
-		 * not yet moved to the hunk and a texture R_FindImageFile had not freed. */
-		Check(heapLive==dropHeap,"recovery frees no renderer heap and keeps none of its own");
-		Check(!heapLive || events[i].step==STEP_SURFACES,"only an R_LoadSurfaces failure leaves renderer heap");
-		for(j=0;j<heapLive;j++) { textures+=heap[j].texture;bytes+=heap[j].size; }
-		leaking+=heapLive>0;blocks+=heapLive;while(heapLive)RendererFree(heap[0].p);
+		/* #599: what the failed load held in the zone, patch grids not yet moved
+		 * to the hunk and a texture R_FindImageFile had not freed, is freed on the
+		 * ERR_DROP path, and nothing else is. */
+		Check(!heapLive,"the ERR_DROP path frees every renderer zone block the failed load held");
+		Check(heapFrees==dropFrees+dropHeap,"the ERR_DROP path frees no other renderer heap");
+		holding+=dropHeap>0;blocks+=dropHeap;textures+=dropTextures;bytes+=dropBytes;
 
 		/* With no other flush, the map that fits must load as after the fresh start. */
 		Fits();Snapshot(&recovered);
@@ -358,7 +395,13 @@ int main(void) {
 		covered[events[i].step]++;targets++;
 	}
 	for(i=STEP_SHADERS;i<STEPS;i++) { if(!covered[i])fprintf(stderr,"no failure in %s\n",stepNames[i]);Check(covered[i]>0,"a failure in every R_Load* step"); }
+	/* The sweep reaches both kinds of zone block a failed load can hold. */
+	Check(textures>0 && blocks>textures,"failures that hold a decoded texture and patch grids");
+
+	/* A quit after the last load, as CL_Shutdown shuts the renderer down. */
+	freed=heapFrees;closing=1;CL_ShutdownRef();closing=0;
+	Check(glimpShutdowns==2 && heapFrees==freed && !heapLive,"a quit after a load frees no renderer heap");
 	printf("BSP renderer hunk exhaustion: %d first-failing allocations across %d R_Load* steps recover through the real ERR_DROP path to a fresh load (issue #45)\n",targets,STEPS-1);
-	if(blocks)printf("%d of them left %d renderer zone blocks (%d bytes, %d decoded textures, the rest patch grids) that nothing frees, as in 1.32c\n",leaking,blocks,bytes,textures);
-	free(fresh.bytes);free(recovered.bytes);free(arena);return 0;
+	printf("%d of them held %d renderer zone blocks at the ERR_DROP (%d bytes, %d decoded textures, the rest patch grids), and the ERR_DROP path freed every one (issue #599)\n",holding,blocks,bytes,textures);
+	free(fresh.bytes);free(recovered.bytes);free(restarted.bytes);free(arena);return 0;
 }

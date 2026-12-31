@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Issue #45: renderer hunk exhaustion in RE_LoadWorldMap and the engine's
-# ERR_DROP recovery. The test unit holds the real common.c, cm_load.c,
-# tr_bsp.c and tr_curve.c; the other renderer units, built against
+# ERR_DROP recovery, which must also free what the failed load held in the
+# zone (#599). The test unit holds the real common.c, cm_load.c, tr_bsp.c and
+# tr_curve.c; the other renderer units, built against
 # tests/renderer_init_gl_stub.h, and cl_main.c are built apart.
 set -euo pipefail
 export TMPDIR="${TMPDIR:-/var/tmp}"

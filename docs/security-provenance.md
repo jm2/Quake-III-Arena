@@ -155,9 +155,9 @@ names it now.
   checks pass their host tests, and retail maps load on Mac OS 9. The renderer
   does not check beforehand that a map fits in the hunk: a map too big fails
   partway through its load, and the ERR_DROP path restores the renderer
-  (`tests/run_bsp_hunk_recovery_tests.sh`). It leaves a known limit: patch
-  grids and a texture that the failed load held in the zone are not freed, as
-  in 1.32c ([#599](https://github.com/jm2/Quake-III-Arena/issues/599)).
+  (`tests/run_bsp_hunk_recovery_tests.sh`). That path also frees the patch
+  grids and the texture the failed load held in the zone, which 1.32c left
+  allocated ([#599](https://github.com/jm2/Quake-III-Arena/issues/599)).
 - [#37](https://github.com/jm2/Quake-III-Arena/issues/37) (closed) leaves a
   known limit: protocol 68 connections, which retail 1.32c peers need, cannot
   be bound to the challenge, and a Quake3e server's bare answer to a spoofed
